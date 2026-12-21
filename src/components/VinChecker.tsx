@@ -6,7 +6,14 @@ import Image from "next/image";
 import { useEffect, useState, type FormEvent } from "react";
 import Reveal from "./Reveal";
 import { whatsapp } from "@/lib/site";
-import { normaliseVin, VIN_PATTERN, type VinResult } from "@/lib/vin";
+import {
+  CHECK_DIGIT_ERROR,
+  hasValidCheckDigit,
+  normaliseVin,
+  requiresCheckDigit,
+  VIN_PATTERN,
+  type VinResult,
+} from "@/lib/vin";
 
 const labels: [key: keyof VinResult, label: string][] = [
   ["year", "Model year"],
@@ -111,6 +118,12 @@ export default function VinChecker() {
 
     if (!VIN_PATTERN.test(vin)) {
       setError("Please enter a valid 17 character VIN. A VIN never contains the letters I, O or Q.");
+      return;
+    }
+
+    // Quick feedback in the browser. The server runs the same test and more.
+    if (requiresCheckDigit(vin) && !hasValidCheckDigit(vin)) {
+      setError(CHECK_DIGIT_ERROR);
       return;
     }
 
@@ -235,6 +248,15 @@ export default function VinChecker() {
                         {[result.year, result.make, result.model].filter(Boolean).join(" ") || "Vehicle details"}
                       </p>
                     </div>
+
+                    {result.warning && (
+                      <p
+                        role="status"
+                        className="mt-4 rounded-2xl bg-amber-50 px-5 py-4 text-sm font-medium text-amber-800 ring-1 ring-amber-200"
+                      >
+                        {result.warning}
+                      </p>
+                    )}
 
                     {rows.length > 0 ? (
                       <dl className="mt-4 grid gap-3 sm:grid-cols-2">

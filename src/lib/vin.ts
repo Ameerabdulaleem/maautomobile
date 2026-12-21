@@ -21,7 +21,55 @@ export type VinResult = {
   builtIn?: string;
   /** "full" when the specification database answered, "basic" when only the VIN itself was decoded */
   source: "full" | "basic";
+  /** Whether the 9th character matches the check digit worked out from the rest of the VIN */
+  checkDigit: "valid" | "invalid";
+  /** Shown above the details when the result should be treated with care */
+  warning?: string;
 };
+
+/*
+ * Check digit test (ISO 3779 / US 49 CFR 565).
+ * Every letter gets a number, each position has a weight, and the 9th character
+ * must equal the weighted total modulo 11 (10 is written as X). A single mistyped
+ * or invented character almost always breaks it.
+ */
+const LETTER_VALUES: Record<string, number> = {
+  A: 1, B: 2, C: 3, D: 4, E: 5, F: 6, G: 7, H: 8,
+  J: 1, K: 2, L: 3, M: 4, N: 5, P: 7, R: 9,
+  S: 2, T: 3, U: 4, V: 5, W: 6, X: 7, Y: 8, Z: 9,
+};
+const WEIGHTS = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
+
+/** Works out what the 9th character of a well formed VIN should be. */
+export function expectedCheckDigit(vin: string): string {
+  let total = 0;
+  for (let i = 0; i < 17; i++) {
+    const char = vin[i];
+    const value = /[0-9]/.test(char) ? Number(char) : (LETTER_VALUES[char] ?? 0);
+    total += value * WEIGHTS[i];
+  }
+  const remainder = total % 11;
+  return remainder === 10 ? "X" : String(remainder);
+}
+
+export function hasValidCheckDigit(vin: string): boolean {
+  return VIN_PATTERN.test(vin) && vin[8] === expectedCheckDigit(vin);
+}
+
+/**
+ * Cars built for North America (VINs starting 1 to 5) must carry a correct check digit,
+ * so a wrong one means the VIN is mistyped or not real. Many cars built for Europe,
+ * the Gulf or Asia do not use the check digit, so for them it is only a warning.
+ */
+export function requiresCheckDigit(vin: string): boolean {
+  return /^[1-5]/.test(vin);
+}
+
+export const CHECK_DIGIT_ERROR =
+  "This VIN does not pass the check digit test that every car built for North America must pass, so it is most likely mistyped or not real. Please check each character against the car's papers and try again.";
+
+export const CHECK_DIGIT_WARNING =
+  "This VIN does not pass the check digit test. Cars built for Europe, the Gulf and some other markets often skip it, so it may still be real, but please compare it with the car's papers before you rely on these details.";
 
 const YEAR_CODES = "ABCDEFGHJKLMNPRSTVWXY123456789";
 
@@ -122,5 +170,12 @@ export function decodeVinBasics(vin: string): VinResult {
     year = String(value);
   }
 
-  return { vin, make, year, builtIn: country ?? region, source: "basic" };
+  return {
+    vin,
+    make,
+    year,
+    builtIn: country ?? region,
+    source: "basic",
+    checkDigit: hasValidCheckDigit(vin) ? "valid" : "invalid",
+  };
 }
