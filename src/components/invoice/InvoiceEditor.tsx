@@ -14,6 +14,7 @@ import {
   itemAmount,
   newItemId,
   parsePastedItems,
+  letterheadItemsTop,
   pdfFileName,
   planPages,
   STYLES,
@@ -45,7 +46,10 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
   const router = useRouter();
 
   const totals = useMemo(() => computeTotals(data), [data]);
-  const pages = useMemo(() => planPages(data.items, data.style), [data.items, data.style]);
+  const pages = useMemo(
+    () => planPages(data.items, data.style, letterheadItemsTop(data.heading, data.body)),
+    [data.items, data.style, data.heading, data.body],
+  );
 
   // Warn before leaving with unsaved changes.
   useEffect(() => {
@@ -233,7 +237,7 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
           </p>
         ) : null}
 
-        <div className="grid grid-cols-2 gap-2 rounded-2xl bg-white p-1.5 shadow-sm" role="radiogroup" aria-label="Invoice style">
+        <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-white p-1.5 shadow-sm" role="radiogroup" aria-label="Invoice style">
           {STYLES.map((st) => (
             <button
               key={st.id}
@@ -241,7 +245,7 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
               role="radio"
               aria-checked={data.style === st.id}
               onClick={() => set("style", st.id)}
-              className={`rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
+              className={`rounded-xl px-2 py-2.5 text-xs font-semibold transition sm:text-sm ${
                 data.style === st.id ? "bg-brand-600 text-white shadow" : "text-ink/70 hover:bg-black/5"
               }`}
             >
@@ -292,6 +296,16 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
             </select>
           </div>
         </section>
+
+        {data.style === "letterhead" ? (
+          <section className={`${cardCls} space-y-4`}>
+            <p className="text-sm text-ink/60">
+              The letterhead starts blank. Add a heading, some text, items, or nothing at all. The total shows only when there are items.
+            </p>
+            <TextField label="Heading (optional)" value={data.heading} onChange={(v) => set("heading", v)} />
+            <TextArea label="Text (optional)" rows={5} value={data.body} onChange={(v) => set("body", v.slice(0, 3000))} />
+          </section>
+        ) : null}
 
         <section className={cardCls}>
           <h2 className="font-semibold">Paste a message</h2>
@@ -415,6 +429,8 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
             <TextField label="Email" value={data.business.email} onChange={(v) => setBusiness("email", v)} />
             <TextArea label="Address (one line per row)" rows={4} value={data.business.address} onChange={(v) => setBusiness("address", v)} />
             <TextArea label="Tagline under the logo" rows={4} value={data.business.tagline} onChange={(v) => setBusiness("tagline", v)} />
+            <TextArea label="Letterhead address (one line per row)" rows={4} value={data.business.letterheadAddress} onChange={(v) => setBusiness("letterheadAddress", v)} />
+            <TextArea label="Letterhead phone numbers (one per row)" rows={4} value={data.business.letterheadPhones} onChange={(v) => setBusiness("letterheadPhones", v)} />
             <TextField label="Payment heading" value={data.payment.heading} onChange={(v) => setPayment("heading", v)} />
             <TextField label="Payment line" value={data.payment.intro} onChange={(v) => setPayment("intro", v)} />
             <TextField label="Account number" value={data.payment.accountNo} onChange={(v) => setPayment("accountNo", v)} inputMode="numeric" />
@@ -477,7 +493,7 @@ function cleanedPreview(d: InvoiceData): InvoiceData {
 }
 
 function Preview({ data }: { data: InvoiceData }) {
-  const pages = planPages(data.items, data.style);
+  const pages = planPages(data.items, data.style, letterheadItemsTop(data.heading, data.body));
   const ref = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(0.6);
   useEffect(() => {
@@ -502,7 +518,7 @@ function Preview({ data }: { data: InvoiceData }) {
 }
 
 function PrintPages({ data }: { data: InvoiceData }) {
-  const pages = planPages(data.items, data.style);
+  const pages = planPages(data.items, data.style, letterheadItemsTop(data.heading, data.body));
   return (
     <div className="invoice-print">
       {pages.map((page) => (

@@ -13,6 +13,7 @@ import {
   G,
   itemAmount,
   type InvoiceData,
+  letterheadItemsTop,
   type PagePlan,
   planPages,
 } from "./model";
@@ -39,6 +40,12 @@ function registerFonts() {
   // Keep words whole; never split them with hyphens.
   Font.registerHyphenationCallback((word) => [word]);
   fontsReady = true;
+}
+
+let letterheadData: Buffer | null = null;
+function letterheadBg(): Buffer {
+  if (!letterheadData) letterheadData = readFileSync(path.join(ASSETS, "letterhead-bg.png"));
+  return letterheadData;
 }
 
 let logoData: Buffer | null = null;
@@ -267,27 +274,120 @@ function SimpleTotal({ data, top }: { data: InvoiceData; top: number }) {
   );
 }
 
+const L = G.lh;
+const lk = (n: number) => n * L.k;
+
+/** The letterhead artwork (shapes only) with the editable details drawn on top. */
+function LetterheadFrame({ data }: { data: InvoiceData }) {
+  const b = data.business;
+  const bold = { fontFamily: "Montserrat", fontWeight: 700 };
+  const address = ["ADDRESS:", ...b.letterheadAddress.split("\n")].filter((l) => l.trim() !== "").slice(0, 6);
+  const phones = ["TEL:", ...b.letterheadPhones.split("\n")].filter((l) => l.trim() !== "").slice(0, 4);
+  const logoH = lk(L.logo.width) / (1572 / 424);
+  return (
+    <>
+      {/* eslint-disable-next-line jsx-a11y/alt-text */}
+      <Image src={letterheadBg()} style={abs({ left: 0, top: 0, right: 0, bottom: 0 })} />
+      {/* eslint-disable-next-line jsx-a11y/alt-text */}
+      <Image
+        src={logo()}
+        style={abs({ left: lk(L.logo.left), top: lk(L.logo.top) + (lk(L.logo.height) - logoH) / 2, width: lk(L.logo.width), height: logoH })}
+      />
+      {address.map((line, i) => (
+        <Text
+          key={i}
+          style={abs({ ...bold, right: G.pageW - lk(L.address.right), top: lk(L.address.tops[i] ?? L.address.tops[4] + (i - 4) * 12.2), fontSize: lk(L.address.size), letterSpacing: L.address.spacing, color: "#ffffff", textAlign: "right" })}
+        >
+          {line}
+        </Text>
+      ))}
+      <Text
+        style={abs({ ...bold, left: lk(L.rc.left), width: lk(L.rc.right - L.rc.left), top: lk(L.rc.top), fontSize: lk(L.rc.size), color: "#ffffff", textAlign: "center" })}
+      >
+        {b.rc}
+      </Text>
+      {phones.map((line, i) => (
+        <Text
+          key={i}
+          style={abs({ ...bold, left: lk(L.tel.center) - 90, width: 180, top: lk(L.tel.tops[i] ?? L.tel.tops[2] + (i - 2) * 11.7), fontSize: lk(L.tel.size), color: "#ffffff", textAlign: "center" })}
+        >
+          {line}
+        </Text>
+      ))}
+      <Text style={abs({ ...bold, left: lk(L.email.left), top: lk(L.email.top), fontSize: lk(L.email.size), color: "#000000" })}>{b.email}</Text>
+    </>
+  );
+}
+
+function LetterheadBody({ data, page }: { data: InvoiceData; page: PagePlan }) {
+  const text = { fontFamily: "Montserrat", fontWeight: 600, fontSize: L.size, color: "#111111" };
+  const hasItems = data.items.length > 0;
+  return (
+    <>
+      {page.first && data.heading.trim() ? (
+        <Text style={abs({ ...text, fontWeight: 700, fontSize: 11, left: 22.5, top: L.contentTop, width: 550 })}>{data.heading}</Text>
+      ) : null}
+      {page.first && data.body.trim() ? (
+        <Text
+          style={abs({
+            fontFamily: "Montserrat",
+            fontSize: 10,
+            lineHeight: L.bodyLine / 10,
+            color: "#111111",
+            left: 22.5,
+            top: L.contentTop + (data.heading.trim() ? L.headingGap : 0),
+            width: 550,
+          })}
+        >
+          {data.body}
+        </Text>
+      ) : null}
+      {page.rows.map((row, r) =>
+        row.item ? (
+          <View key={r}>
+            <Text style={abs({ ...text, left: L.itemLeft, top: row.top, width: L.priceLeft - L.itemLeft - 12, lineHeight: L.extraLine / L.size })}>
+              {row.item.quantity.trim() ? `${row.item.quantity.trim()} x ${row.item.description}` : row.item.description}
+            </Text>
+            <Text style={abs({ ...text, left: L.priceLeft, top: row.top, color: L.green })}>
+              {formatMoneyPlain(itemAmount(row.item), data.currency)}
+            </Text>
+          </View>
+        ) : null,
+      )}
+      {page.last && hasItems ? (
+        <Text style={abs({ left: 0, width: G.pageW, top: page.rowsEnd + 16, textAlign: "center", fontFamily: "Montserrat", fontWeight: 700, fontSize: L.totalSize, letterSpacing: 2.2 })}>
+          <Text style={{ color: L.red }}>TOTAL : </Text>
+          <Text style={{ color: L.green }}>{formatMoneyPlain(computeTotals(data).amountDue, data.currency)}</Text>
+        </Text>
+      ) : null}
+    </>
+  );
+}
+
 export function InvoiceDocument({ data }: { data: InvoiceData }) {
   registerFonts();
   const simple = data.style === "simple";
-  const pages = planPages(data.items, data.style);
+  const letterhead = data.style === "letterhead";
+  const pages = planPages(data.items, data.style, letterheadItemsTop(data.heading, data.body));
   const cur = currencyFor(data.currency);
   const cellText = { fontFamily: "Montserrat", fontSize: G.label.size, color: C.ink };
   return (
     <Document title={`${data.title} ${data.invoiceNo}`.trim()} author={data.business.name} creator="MA Automobile" producer="MA Automobile">
       {pages.map((page) => (
         <Page key={page.index} size="A4" style={{ position: "relative", backgroundColor: "#ffffff" }}>
-          {page.first ? (
+          {letterhead ? <LetterheadFrame data={data} /> : null}
+          {letterhead ? <LetterheadBody data={data} page={page} /> : null}
+          {letterhead ? null : page.first ? (
             <Header data={data} />
           ) : (
             <Text style={abs({ left: G.table.left, top: 18, fontFamily: "Montserrat", fontSize: 7.5, color: "#666666" })}>
               {`${data.title} ${data.invoiceNo}`.trim()} (continued)
             </Text>
           )}
-          {simple ? <SimpleTableHeader top={page.tableTop} /> : <TableHeader top={page.tableTop} />}
+          {letterhead ? null : simple ? <SimpleTableHeader top={page.tableTop} /> : <TableHeader top={page.tableTop} />}
           {simple ? <SimpleRows data={data} page={page} /> : null}
           {simple && page.last ? <SimpleTotal data={data} top={page.rowsEnd} /> : null}
-          {!simple && page.rows.map((row, r) => {
+          {!simple && !letterhead && page.rows.map((row, r) => {
             const amount = row.item ? itemAmount(row.item) : null;
             const textTop = row.top + (G.table.row - G.label.size * 1.2) / 2;
             return (
@@ -324,10 +424,10 @@ export function InvoiceDocument({ data }: { data: InvoiceData }) {
               </View>
             );
           })}
-          {!simple && page.last ? <Footer data={data} top={page.rowsEnd} /> : null}
+          {!simple && !letterhead && page.last ? <Footer data={data} top={page.rowsEnd} /> : null}
           {pages.length > 1 ? (
             <Text
-              style={abs({ right: 18, bottom: 10, fontFamily: "Montserrat", fontSize: 7, color: "#777777" })}
+              style={abs({ right: 18, bottom: letterhead ? 64 : 10, fontFamily: "Montserrat", fontSize: 7, color: "#777777" })}
             >{`Page ${page.index + 1} of ${pages.length}`}</Text>
           ) : null}
         </Page>

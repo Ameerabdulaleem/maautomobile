@@ -11,6 +11,9 @@ import {
   type PagePlan,
 } from "@/lib/invoice/model";
 
+const L = G.lh;
+const lk = (n: number) => n * L.k;
+
 /*
  * The on screen and printed invoice. Same measurements (in points) as the PDF,
  * so what you see here is what you download.
@@ -212,6 +215,118 @@ function SimpleBody({ data, page }: { data: InvoiceData; page: PagePlan }) {
   );
 }
 
+function LetterheadFrame({ data }: { data: InvoiceData }) {
+  const b = data.business;
+  const bold: Style = { fontFamily: MONT, fontWeight: 700, lineHeight: 1.2 };
+  const address = ["ADDRESS:", ...b.letterheadAddress.split("\n")].filter((l) => l.trim() !== "").slice(0, 6);
+  const phones = ["TEL:", ...b.letterheadPhones.split("\n")].filter((l) => l.trim() !== "").slice(0, 4);
+  const logoH = lk(L.logo.width) / (1572 / 424);
+  return (
+    <>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/brand/letterhead-bg.png" alt="" style={abs({ left: 0, top: 0, width: pt(G.pageW), height: pt(G.pageH) })} />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/brand/invoice-logo.png"
+        alt=""
+        style={abs({ left: pt(lk(L.logo.left)), top: pt(lk(L.logo.top) + (lk(L.logo.height) - logoH) / 2), width: pt(lk(L.logo.width)), height: pt(logoH) })}
+      />
+      {address.map((line, i) => (
+        <div
+          key={i}
+          style={abs({
+            ...bold,
+            right: pt(G.pageW - lk(L.address.right)),
+            top: pt(lk(L.address.tops[i] ?? L.address.tops[4] + (i - 4) * 12.2)),
+            fontSize: pt(lk(L.address.size)),
+            letterSpacing: pt(L.address.spacing),
+            color: "#fff",
+          })}
+        >
+          {line}
+        </div>
+      ))}
+      <div style={abs({ ...bold, left: pt(lk(L.rc.left)), width: pt(lk(L.rc.right - L.rc.left)), top: pt(lk(L.rc.top)), fontSize: pt(lk(L.rc.size)), color: "#fff", textAlign: "center" })}>
+        {b.rc}
+      </div>
+      {phones.map((line, i) => (
+        <div
+          key={i}
+          style={abs({ ...bold, left: pt(lk(L.tel.center) - 90), width: pt(180), top: pt(lk(L.tel.tops[i] ?? L.tel.tops[2] + (i - 2) * 11.7)), fontSize: pt(lk(L.tel.size)), color: "#fff", textAlign: "center" })}
+        >
+          {line}
+        </div>
+      ))}
+      <div style={abs({ ...bold, left: pt(lk(L.email.left)), top: pt(lk(L.email.top)), fontSize: pt(lk(L.email.size)), color: "#000" })}>{b.email}</div>
+    </>
+  );
+}
+
+function LetterheadBody({ data, page }: { data: InvoiceData; page: PagePlan }) {
+  const text: Style = { fontFamily: MONT, fontWeight: 600, fontSize: pt(L.size), color: "#111", lineHeight: 1.2 };
+  return (
+    <>
+      {page.first && data.heading.trim() ? (
+        <div style={abs({ ...text, fontWeight: 700, fontSize: pt(11), left: pt(22.5), top: pt(L.contentTop), width: pt(550), whiteSpace: "pre-wrap" })}>{data.heading}</div>
+      ) : null}
+      {page.first && data.body.trim() ? (
+        <div
+          style={abs({
+            fontFamily: MONT,
+            fontSize: pt(10),
+            lineHeight: pt(L.bodyLine),
+            color: "#111",
+            left: pt(22.5),
+            top: pt(L.contentTop + (data.heading.trim() ? L.headingGap : 0)),
+            width: pt(550),
+            whiteSpace: "pre-wrap",
+          })}
+        >
+          {data.body}
+        </div>
+      ) : null}
+      {page.rows.map((row, r) =>
+        row.item ? (
+          <div key={r}>
+            <div
+              style={abs({
+                ...text,
+                left: pt(L.itemLeft),
+                top: pt(row.top),
+                width: pt(L.priceLeft - L.itemLeft - 12),
+                lineHeight: pt(L.extraLine),
+                whiteSpace: "pre-wrap",
+                overflowWrap: "anywhere",
+              })}
+            >
+              {row.item.quantity.trim() ? `${row.item.quantity.trim()} x ${row.item.description}` : row.item.description}
+            </div>
+            <div style={abs({ ...text, left: pt(L.priceLeft), top: pt(row.top), color: L.green })}>{formatMoneyPlain(itemAmount(row.item), data.currency)}</div>
+          </div>
+        ) : null,
+      )}
+      {page.last && data.items.length > 0 ? (
+        <div
+          style={abs({
+            left: 0,
+            width: pt(G.pageW),
+            top: pt(page.rowsEnd + 16),
+            textAlign: "center",
+            fontFamily: MONT,
+            fontWeight: 700,
+            fontSize: pt(L.totalSize),
+            letterSpacing: pt(2.2),
+            lineHeight: 1.2,
+          })}
+        >
+          <span style={{ color: L.red }}>TOTAL : </span>
+          <span style={{ color: L.green }}>{formatMoneyPlain(computeTotals(data).amountDue, data.currency)}</span>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 export function InvoicePage({ data, page, pageCount }: { data: InvoiceData; page: PagePlan; pageCount: number }) {
   const cell: Style = { fontFamily: MONT, fontSize: pt(G.label.size), lineHeight: 1.2 };
   return (
@@ -219,16 +334,18 @@ export function InvoicePage({ data, page, pageCount }: { data: InvoiceData; page
       className="invoice-page"
       style={{ position: "relative", width: pt(G.pageW), height: pt(G.pageH), background: "#fff", color: C.ink, overflow: "hidden" }}
     >
-      {page.first ? (
+      {data.style === "letterhead" ? <LetterheadFrame data={data} /> : null}
+      {data.style === "letterhead" ? <LetterheadBody data={data} page={page} /> : null}
+      {data.style === "letterhead" ? null : page.first ? (
         <Header data={data} />
       ) : (
         <div style={abs({ left: pt(G.table.left), top: pt(18), fontFamily: MONT, fontSize: pt(7.5), color: "#666" })}>
           {`${data.title} ${data.invoiceNo}`.trim()} (continued)
         </div>
       )}
-      {data.style === "simple" ? <SimpleTableHeader top={page.tableTop} /> : <TableHeader top={page.tableTop} />}
+      {data.style === "letterhead" ? null : data.style === "simple" ? <SimpleTableHeader top={page.tableTop} /> : <TableHeader top={page.tableTop} />}
       {data.style === "simple" ? <SimpleBody data={data} page={page} /> : null}
-      {data.style !== "simple" && page.rows.map((row, r) => {
+      {data.style === "standard" && page.rows.map((row, r) => {
         const textTop = row.top + (G.table.row - G.label.size * 1.2) / 2;
         return (
           <div key={r}>
@@ -258,9 +375,9 @@ export function InvoicePage({ data, page, pageCount }: { data: InvoiceData; page
           </div>
         );
       })}
-      {data.style !== "simple" && page.last ? <Footer data={data} top={page.rowsEnd} /> : null}
+      {data.style === "standard" && page.last ? <Footer data={data} top={page.rowsEnd} /> : null}
       {pageCount > 1 ? (
-        <div style={abs({ right: pt(18), bottom: pt(10), fontFamily: MONT, fontSize: pt(7), color: "#777" })}>
+        <div style={abs({ right: pt(18), bottom: pt(data.style === "letterhead" ? 64 : 10), fontFamily: MONT, fontSize: pt(7), color: "#777" })}>
           {`Page ${page.index + 1} of ${pageCount}`}
         </div>
       ) : null}

@@ -47,6 +47,10 @@ export type BusinessDetails = {
   /** One address line per row, as on the template. */
   address: string;
   tagline: string;
+  /** Shown in the dark box at the top of the letterhead, one line per row. */
+  letterheadAddress: string;
+  /** Shown in the dark box at the foot of the letterhead, one number per row. */
+  letterheadPhones: string;
 };
 
 export type PaymentDetails = {
@@ -58,11 +62,12 @@ export type PaymentDetails = {
   thanks: string;
 };
 
-export type InvoiceStyle = "standard" | "simple";
+export type InvoiceStyle = "standard" | "simple" | "letterhead";
 
 export const STYLES: readonly { id: InvoiceStyle; label: string }[] = [
   { id: "standard", label: "Standard (full template)" },
   { id: "simple", label: "Simple list with total" },
+  { id: "letterhead", label: "Letterhead" },
 ];
 
 export type InvoiceData = {
@@ -83,6 +88,9 @@ export type InvoiceData = {
   payment: PaymentDetails;
   noteTitle: string;
   note: string;
+  /** Letterhead only: an optional heading line and free text above the items. */
+  heading: string;
+  body: string;
 };
 
 /** Saved defaults for the parts of the invoice that rarely change. */
@@ -110,6 +118,8 @@ export const TEMPLATE_DEFAULTS: InvoiceDefaults = {
     email: "muslimaleemautomobile@gmail.com",
     address: "No. 6, Kez Udezue Street\nMabushi, After Artisian Palace,\nAbuja, FCT, 90110.\nNG.",
     tagline: "....Unparalleled customer satisfaction guaranteed & worry-free drive",
+    letterheadAddress: "MABUSHI, AFTER ARTISIAN PALACE,\nNo. 6, Kez Udezue Street\nABUJA, FCT, 900108\nNG.",
+    letterheadPhones: "+234 8030962484\n+234 9166054989",
   },
   payment: {
     heading: "PAYMENT INSTRUCTION:",
@@ -280,6 +290,14 @@ export function sanitizeBusiness(value: unknown): BusinessDetails {
     email: cleanText(b.email, LIMITS.short),
     address: cleanText(b.address, LIMITS.line * 2, true),
     tagline: cleanText(b.tagline, LIMITS.line),
+    letterheadAddress:
+      typeof b.letterheadAddress === "string"
+        ? cleanText(b.letterheadAddress, LIMITS.line * 2, true)
+        : TEMPLATE_DEFAULTS.business.letterheadAddress,
+    letterheadPhones:
+      typeof b.letterheadPhones === "string"
+        ? cleanText(b.letterheadPhones, LIMITS.line, true)
+        : TEMPLATE_DEFAULTS.business.letterheadPhones,
   };
 }
 
@@ -313,7 +331,7 @@ export function sanitizeInvoice(value: unknown): InvoiceData {
     };
   });
   return {
-    style: d.style === "simple" ? "simple" : "standard",
+    style: d.style === "simple" || d.style === "letterhead" ? d.style : "standard",
     title: cleanText(d.title, 40),
     business: sanitizeBusiness(d.business),
     to: cleanText(d.to, LIMITS.line * 2, true),
@@ -327,13 +345,15 @@ export function sanitizeInvoice(value: unknown): InvoiceData {
     payment: sanitizePayment(d.payment),
     noteTitle: cleanText(d.noteTitle, 60),
     note: cleanText(d.note, LIMITS.block, true),
+    heading: cleanText(d.heading, LIMITS.line),
+    body: cleanText(d.body, 3000, true),
   };
 }
 
 export function sanitizeDefaults(value: unknown): InvoiceDefaults {
   const d = obj(value);
   return {
-    style: d.style === "simple" ? "simple" : "standard",
+    style: d.style === "simple" || d.style === "letterhead" ? d.style : "standard",
     title: cleanText(d.title, 40) || TEMPLATE_DEFAULTS.title,
     business: sanitizeBusiness(d.business),
     payment: sanitizePayment(d.payment),
@@ -437,6 +457,28 @@ export const G = {
     totalGreen: "#2e9e44",
     totalRed: "#a8291c",
   },
+  /** Letterhead positions, measured from the owner's letterhead file. */
+  lh: {
+    k: 595.28 / 597.7756,
+    address: { right: 575.4, tops: [20.9, 33.1, 45.4, 57.6, 69.9], size: 8, spacing: 1.1 },
+    rc: { left: 230.25, right: 292.5, top: 137.6, size: 8.5 },
+    logo: { left: 168.1, top: 84.1, width: 173.2, height: 48.4 },
+    tel: { center: 117.2, tops: [790.7, 802.4, 814.1], size: 10 },
+    email: { left: 370.9, top: 825.4, size: 9.7 },
+    contentTop: 174,
+    headingGap: 26,
+    bodyLine: 14.5,
+    row: 16.4,
+    extraLine: 13,
+    itemLeft: 84,
+    priceLeft: 367,
+    size: 10.6,
+    limitWithTotal: 688,
+    limitNoTotal: 736,
+    green: "#13a24b",
+    red: "#e8232a",
+    totalSize: 19,
+  },
   colors: {
     green: "#00e600",
     header: "#4c4c4c",
@@ -451,7 +493,7 @@ export const G = {
 
 /** Rough line count for an item description, so long text gets a taller row. */
 export function descriptionLines(text: string, style: InvoiceStyle = "standard"): number {
-  const perLine = style === "simple" ? 42 : 50;
+  const perLine = style === "simple" ? 42 : style === "letterhead" ? 44 : 50;
   let lines = 0;
   for (const part of (text || " ").split("\n")) {
     lines += Math.max(1, Math.ceil(part.length / perLine));
@@ -460,8 +502,8 @@ export function descriptionLines(text: string, style: InvoiceStyle = "standard")
 }
 
 export function rowHeight(item: InvoiceItem | null, style: InvoiceStyle = "standard"): number {
-  const base = style === "simple" ? G.simple.row : G.table.row;
-  const extra = style === "simple" ? G.simple.extraLine : G.table.extraLine;
+  const base = style === "simple" ? G.simple.row : style === "letterhead" ? G.lh.row : G.table.row;
+  const extra = style === "simple" ? G.simple.extraLine : style === "letterhead" ? G.lh.extraLine : G.table.extraLine;
   if (!item) return base;
   return base + (descriptionLines(item.description, style) - 1) * extra;
 }
@@ -475,17 +517,35 @@ export type PagePlan = { index: number; first: boolean; last: boolean; tableTop:
  * the table header repeated, and the totals, payment details and note always
  * sit at the bottom of the last page.
  */
-export function planPages(items: InvoiceItem[], style: InvoiceStyle = "standard"): PagePlan[] {
-  const simple = style === "simple";
-  const limitWithFooter = simple ? G.pageH - 40 - G.simple.footerH : G.rowsLimitWithFooter;
+/** Where the letterhead items start on page one, after the heading and any free text. */
+export function letterheadItemsTop(heading: string, body: string): number {
+  let y = G.lh.contentTop;
+  if (heading.trim()) y += G.lh.headingGap;
+  if (body.trim()) {
+    let lines = 0;
+    for (const part of body.split("\n")) lines += Math.max(1, Math.ceil(part.length / 92));
+    y += lines * G.lh.bodyLine + 10;
+  }
+  return y;
+}
+
+export function planPages(
+  items: InvoiceItem[],
+  style: InvoiceStyle = "standard",
+  firstTop: number = G.lh.contentTop,
+): PagePlan[] {
+  const simple = style === "simple" || style === "letterhead";
+  const lh = style === "letterhead";
+  const limitWithFooter = lh ? G.lh.limitWithTotal : simple ? G.pageH - 40 - G.simple.footerH : G.rowsLimitWithFooter;
+  const limitNoFooter = lh ? G.lh.limitNoTotal : G.rowsLimitNoFooter;
   const rh = (item: InvoiceItem | null) => rowHeight(item, style);
   const pages: PagePlan[] = [];
   let i = 0;
   let stripeIndex = 0;
   for (let p = 0; p < 50; p += 1) {
     const first = p === 0;
-    const tableTop = first ? G.table.top : G.continuationTop;
-    const rowsTop = tableTop + G.table.headerH;
+    const tableTop = lh ? (first ? firstTop : G.lh.contentTop) : first ? G.table.top : G.continuationTop;
+    const rowsTop = lh ? tableTop : tableTop + G.table.headerH;
     // Do the remaining items fit above the footer on this page?
     let need = 0;
     for (let j = i; j < items.length; j += 1) need += rh(items[j]);
@@ -514,7 +574,7 @@ export function planPages(items: InvoiceItem[], style: InvoiceStyle = "standard"
     const keepBack = Math.min(3, items.length - i - 1);
     while (i < items.length - keepBack) {
       const h = rh(items[i]);
-      if (y + h > G.rowsLimitNoFooter && rows.length > 0) break;
+      if (y + h > limitNoFooter && rows.length > 0) break;
       rows.push({ item: items[i], top: y, height: h, stripe: stripeIndex++ % 2 === 1 });
       y += h;
       i += 1;

@@ -38,6 +38,8 @@ export default async function InvoiceDeskPage({ searchParams }: { searchParams: 
     payment: d.payment,
     noteTitle: d.noteTitle,
     note: d.note,
+    heading: "",
+    body: "",
   };
 
   return (
