@@ -12,6 +12,10 @@ const GAP = 24;
 
 export async function pdfToImage(pdf: Buffer, format: "png" | "jpeg"): Promise<Buffer> {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  // Load the pdf.js worker code in this process. Importing it here also makes sure
+  // the hosting bundle includes the file, which it otherwise leaves out.
+  const g = globalThis as { pdfjsWorker?: unknown };
+  if (!g.pdfjsWorker) g.pdfjsWorker = await import("pdfjs-dist/legacy/build/pdf.worker.mjs");
   // Fonts are drawn as shapes (no system fonts), so the picture matches the PDF exactly.
   const task = pdfjs.getDocument({
     data: new Uint8Array(pdf),
