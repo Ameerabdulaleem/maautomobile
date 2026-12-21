@@ -172,8 +172,16 @@ export function setupAllowedHere(): boolean {
   return process.env.VERCEL_ENV !== "production";
 }
 
+/** The only login allowed to claim the first admin account, set privately in Vercel. */
+function setupEmail(): string {
+  return normaliseUsername(process.env.INVOICE_ADMIN_EMAIL ?? "");
+}
+
 export async function createFirstAdmin(username: string, name: string, password: string): Promise<string | null> {
   if (!setupAllowedHere()) return "Setup is switched off on the live site.";
+  const allowed = setupEmail();
+  if (!allowed) return "Setup is not ready yet. The owner's email has not been set.";
+  if (username !== allowed) return "Only the owner's email can set up the first admin login.";
   const problem = usernameProblem(username) ?? passwordProblem(password);
   if (problem) return problem;
   const { salt, hash } = await hashPassword(password);

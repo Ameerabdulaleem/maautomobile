@@ -16,6 +16,7 @@ import {
   parsePastedItems,
   pdfFileName,
   planPages,
+  STYLES,
   TEMPLATE_DEFAULTS,
   todayIso,
 } from "@/lib/invoice/model";
@@ -44,7 +45,7 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
   const router = useRouter();
 
   const totals = useMemo(() => computeTotals(data), [data]);
-  const pages = useMemo(() => planPages(data.items), [data.items]);
+  const pages = useMemo(() => planPages(data.items, data.style), [data.items, data.style]);
 
   // Warn before leaving with unsaved changes.
   useEffect(() => {
@@ -183,6 +184,7 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
   function saveAsDefaults() {
     startTransition(async () => {
       const res = await saveDefaultsAction({
+        style: data.style,
         title: data.title,
         business: data.business,
         payment: data.payment,
@@ -230,6 +232,23 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
             {status.text}
           </p>
         ) : null}
+
+        <div className="grid grid-cols-2 gap-2 rounded-2xl bg-white p-1.5 shadow-sm" role="radiogroup" aria-label="Invoice style">
+          {STYLES.map((st) => (
+            <button
+              key={st.id}
+              type="button"
+              role="radio"
+              aria-checked={data.style === st.id}
+              onClick={() => set("style", st.id)}
+              className={`rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
+                data.style === st.id ? "bg-brand-600 text-white shadow" : "text-ink/70 hover:bg-black/5"
+              }`}
+            >
+              {st.label}
+            </button>
+          ))}
+        </div>
 
         <section className={`${cardCls} grid gap-4 sm:grid-cols-2`}>
           <div className="sm:col-span-2">
@@ -458,7 +477,7 @@ function cleanedPreview(d: InvoiceData): InvoiceData {
 }
 
 function Preview({ data }: { data: InvoiceData }) {
-  const pages = planPages(data.items);
+  const pages = planPages(data.items, data.style);
   const ref = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(0.6);
   useEffect(() => {
@@ -483,7 +502,7 @@ function Preview({ data }: { data: InvoiceData }) {
 }
 
 function PrintPages({ data }: { data: InvoiceData }) {
-  const pages = planPages(data.items);
+  const pages = planPages(data.items, data.style);
   return (
     <div className="invoice-print">
       {pages.map((page) => (

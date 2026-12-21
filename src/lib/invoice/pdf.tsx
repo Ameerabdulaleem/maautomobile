@@ -7,11 +7,13 @@ import {
   currencyFor,
   formatDate,
   formatMoney,
+  formatMoneyPlain,
   formatPriceCell,
   formatQuantity,
   G,
   itemAmount,
   type InvoiceData,
+  type PagePlan,
   planPages,
 } from "./model";
 
@@ -215,9 +217,60 @@ function Footer({ data, top }: { data: InvoiceData; top: number }) {
   );
 }
 
+const S = G.simple;
+
+function SimpleTableHeader({ top }: { top: number }) {
+  const cell = { fontFamily: "Montserrat", fontWeight: 600, fontSize: S.headerSize, color: S.headerText };
+  const y = top + (G.table.headerH - S.headerSize * 1.2) / 2;
+  return (
+    <>
+      <View style={abs({ left: G.table.left, top, width: G.table.width, height: G.table.headerH, backgroundColor: S.headerBg })} />
+      <Text style={abs({ ...cell, left: G.table.left + 15, top: y })}>Item</Text>
+      <Text style={abs({ ...cell, ...colBox(G.cols.qty), top: y, textAlign: "center" })}>Quantity</Text>
+      <Text style={abs({ ...cell, ...colBox(G.cols.price), top: y, textAlign: "center" })}>Price</Text>
+      <Text style={abs({ ...cell, ...colBox(G.cols.amount), top: y, textAlign: "center" })}>Amount</Text>
+    </>
+  );
+}
+
+function SimpleRows({ data, page }: { data: InvoiceData; page: PagePlan }) {
+  const text = { fontFamily: "Montserrat", fontSize: S.size, color: "#1b1b1b" };
+  return (
+    <>
+      {page.rows.map((row, r) => {
+        if (!row.item) return null;
+        const top = row.top + (S.row - S.size * 1.25) / 2;
+        return (
+          <View key={r}>
+            <View style={abs({ left: S.bulletLeft, top: top + S.size * 0.62 - 1.9, width: 3.8, height: 3.8, borderRadius: 1.9, backgroundColor: "#1b1b1b" })} />
+            <Text style={abs({ ...text, left: S.bulletLeft + 8, top, width: G.cols.qty[0] - S.bulletLeft - 12, lineHeight: S.extraLine / S.size })}>
+              {row.item.description}
+            </Text>
+            {row.item.quantity.trim() ? (
+              <Text style={abs({ ...text, ...colBox(G.cols.qty), top, textAlign: "center" })}>{row.item.quantity.trim()}</Text>
+            ) : null}
+            <Text style={abs({ ...text, left: S.valueLeft, top })}>{formatMoneyPlain(itemAmount(row.item), data.currency)}</Text>
+          </View>
+        );
+      })}
+    </>
+  );
+}
+
+function SimpleTotal({ data, top }: { data: InvoiceData; top: number }) {
+  const t = computeTotals(data);
+  return (
+    <Text style={abs({ left: 0, width: G.pageW, top: top + 26, textAlign: "center", fontFamily: "Montserrat", fontWeight: 700, fontSize: S.totalSize })}>
+      <Text style={{ color: S.totalGreen }}>TOTAL: </Text>
+      <Text style={{ color: S.totalRed }}>{formatMoneyPlain(t.amountDue, data.currency)}</Text>
+    </Text>
+  );
+}
+
 export function InvoiceDocument({ data }: { data: InvoiceData }) {
   registerFonts();
-  const pages = planPages(data.items);
+  const simple = data.style === "simple";
+  const pages = planPages(data.items, data.style);
   const cur = currencyFor(data.currency);
   const cellText = { fontFamily: "Montserrat", fontSize: G.label.size, color: C.ink };
   return (
@@ -231,8 +284,10 @@ export function InvoiceDocument({ data }: { data: InvoiceData }) {
               {`${data.title} ${data.invoiceNo}`.trim()} (continued)
             </Text>
           )}
-          <TableHeader top={page.tableTop} />
-          {page.rows.map((row, r) => {
+          {simple ? <SimpleTableHeader top={page.tableTop} /> : <TableHeader top={page.tableTop} />}
+          {simple ? <SimpleRows data={data} page={page} /> : null}
+          {simple && page.last ? <SimpleTotal data={data} top={page.rowsEnd} /> : null}
+          {!simple && page.rows.map((row, r) => {
             const amount = row.item ? itemAmount(row.item) : null;
             const textTop = row.top + (G.table.row - G.label.size * 1.2) / 2;
             return (
@@ -269,7 +324,7 @@ export function InvoiceDocument({ data }: { data: InvoiceData }) {
               </View>
             );
           })}
-          {page.last ? <Footer data={data} top={page.rowsEnd} /> : null}
+          {!simple && page.last ? <Footer data={data} top={page.rowsEnd} /> : null}
           {pages.length > 1 ? (
             <Text
               style={abs({ right: 18, bottom: 10, fontFamily: "Montserrat", fontSize: 7, color: "#777777" })}

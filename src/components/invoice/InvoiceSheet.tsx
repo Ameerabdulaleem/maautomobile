@@ -2,6 +2,7 @@ import {
   computeTotals,
   formatDate,
   formatMoney,
+  formatMoneyPlain,
   formatPriceCell,
   formatQuantity,
   G,
@@ -147,6 +148,70 @@ function Footer({ data, top }: { data: InvoiceData; top: number }) {
   );
 }
 
+const S = G.simple;
+
+function SimpleTableHeader({ top }: { top: number }) {
+  const cell: Style = { fontFamily: MONT, fontWeight: 600, fontSize: pt(S.headerSize), color: S.headerText, lineHeight: pt(G.table.headerH) };
+  return (
+    <>
+      <div style={abs({ left: pt(G.table.left), top: pt(top), width: pt(G.table.width), height: pt(G.table.headerH), background: S.headerBg })} />
+      <div style={abs({ ...cell, left: pt(G.table.left + 15), top: pt(top) })}>Item</div>
+      <div style={abs({ ...cell, ...colBox(G.cols.qty), top: pt(top) })}>Quantity</div>
+      <div style={abs({ ...cell, ...colBox(G.cols.price), top: pt(top) })}>Price</div>
+      <div style={abs({ ...cell, ...colBox(G.cols.amount), top: pt(top) })}>Amount</div>
+    </>
+  );
+}
+
+function SimpleBody({ data, page }: { data: InvoiceData; page: PagePlan }) {
+  const text: Style = { fontFamily: MONT, fontSize: pt(S.size), color: "#1b1b1b", lineHeight: 1.25 };
+  return (
+    <>
+      {page.rows.map((row, r) => {
+        if (!row.item) return null;
+        const top = row.top + (S.row - S.size * 1.25) / 2;
+        return (
+          <div key={r}>
+            <div style={abs({ left: pt(S.bulletLeft), top: pt(top + S.size * 0.62 - 1.9), width: pt(3.8), height: pt(3.8), borderRadius: "50%", background: "#1b1b1b" })} />
+            <div
+              style={abs({
+                ...text,
+                left: pt(S.bulletLeft + 8),
+                top: pt(top),
+                width: pt(G.cols.qty[0] - S.bulletLeft - 12),
+                lineHeight: pt(S.extraLine),
+                whiteSpace: "pre-wrap",
+                overflowWrap: "anywhere",
+              })}
+            >
+              {row.item.description}
+            </div>
+            {row.item.quantity.trim() ? <div style={abs({ ...text, ...colBox(G.cols.qty), top: pt(top) })}>{row.item.quantity.trim()}</div> : null}
+            <div style={abs({ ...text, left: pt(S.valueLeft), top: pt(top) })}>{formatMoneyPlain(itemAmount(row.item), data.currency)}</div>
+          </div>
+        );
+      })}
+      {page.last ? (
+        <div
+          style={abs({
+            left: 0,
+            width: pt(G.pageW),
+            top: pt(page.rowsEnd + 26),
+            textAlign: "center",
+            fontFamily: MONT,
+            fontWeight: 700,
+            fontSize: pt(S.totalSize),
+            lineHeight: 1.2,
+          })}
+        >
+          <span style={{ color: S.totalGreen }}>TOTAL: </span>
+          <span style={{ color: S.totalRed }}>{formatMoneyPlain(computeTotals(data).amountDue, data.currency)}</span>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 export function InvoicePage({ data, page, pageCount }: { data: InvoiceData; page: PagePlan; pageCount: number }) {
   const cell: Style = { fontFamily: MONT, fontSize: pt(G.label.size), lineHeight: 1.2 };
   return (
@@ -161,8 +226,9 @@ export function InvoicePage({ data, page, pageCount }: { data: InvoiceData; page
           {`${data.title} ${data.invoiceNo}`.trim()} (continued)
         </div>
       )}
-      <TableHeader top={page.tableTop} />
-      {page.rows.map((row, r) => {
+      {data.style === "simple" ? <SimpleTableHeader top={page.tableTop} /> : <TableHeader top={page.tableTop} />}
+      {data.style === "simple" ? <SimpleBody data={data} page={page} /> : null}
+      {data.style !== "simple" && page.rows.map((row, r) => {
         const textTop = row.top + (G.table.row - G.label.size * 1.2) / 2;
         return (
           <div key={r}>
@@ -192,7 +258,7 @@ export function InvoicePage({ data, page, pageCount }: { data: InvoiceData; page
           </div>
         );
       })}
-      {page.last ? <Footer data={data} top={page.rowsEnd} /> : null}
+      {data.style !== "simple" && page.last ? <Footer data={data} top={page.rowsEnd} /> : null}
       {pageCount > 1 ? (
         <div style={abs({ right: pt(18), bottom: pt(10), fontFamily: MONT, fontSize: pt(7), color: "#777" })}>
           {`Page ${page.index + 1} of ${pageCount}`}

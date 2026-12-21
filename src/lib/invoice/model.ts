@@ -58,7 +58,16 @@ export type PaymentDetails = {
   thanks: string;
 };
 
+export type InvoiceStyle = "standard" | "simple";
+
+export const STYLES: readonly { id: InvoiceStyle; label: string }[] = [
+  { id: "standard", label: "Standard (full template)" },
+  { id: "simple", label: "Simple list with total" },
+];
+
 export type InvoiceData = {
+  /** Standard follows the paper template. Simple is a bulleted list with one big total. */
+  style: InvoiceStyle;
   title: string;
   business: BusinessDetails;
   to: string;
@@ -78,6 +87,7 @@ export type InvoiceData = {
 
 /** Saved defaults for the parts of the invoice that rarely change. */
 export type InvoiceDefaults = {
+  style?: InvoiceStyle;
   title: string;
   business: BusinessDetails;
   payment: PaymentDetails;
@@ -206,6 +216,18 @@ export function formatMoney(value: number | null, currencyCode: string): string 
   return `${value < 0 ? "-" : ""}${spaced}${text}`;
 }
 
+/** Money as on the simple list: "₦ 300,000", with kobo or cents only when there are some. */
+export function formatMoneyPlain(value: number | null, currencyCode: string): string {
+  if (value === null) return "";
+  const { symbol } = currencyFor(currencyCode);
+  const whole = Number.isInteger(value);
+  const text = new Intl.NumberFormat("en-NG", {
+    minimumFractionDigits: whole ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(Math.abs(value));
+  return `${value < 0 ? "-" : ""}${symbol} ${text}`;
+}
+
 /** Shows a typed price with the currency, or the raw text if it is not a number. */
 export function formatPriceCell(raw: string, currencyCode: string): string {
   const value = parseNumber(raw);
@@ -291,6 +313,7 @@ export function sanitizeInvoice(value: unknown): InvoiceData {
     };
   });
   return {
+    style: d.style === "simple" ? "simple" : "standard",
     title: cleanText(d.title, 40),
     business: sanitizeBusiness(d.business),
     to: cleanText(d.to, LIMITS.line * 2, true),
@@ -310,6 +333,7 @@ export function sanitizeInvoice(value: unknown): InvoiceData {
 export function sanitizeDefaults(value: unknown): InvoiceDefaults {
   const d = obj(value);
   return {
+    style: d.style === "simple" ? "simple" : "standard",
     title: cleanText(d.title, 40) || TEMPLATE_DEFAULTS.title,
     business: sanitizeBusiness(d.business),
     payment: sanitizePayment(d.payment),
@@ -399,6 +423,20 @@ export const G = {
   rowsLimitWithFooter: 614,
   rowsLimitNoFooter: 806,
   footerHeight: 228,
+  simple: {
+    headerBg: "#c8c6e4",
+    headerText: "#3d3d3d",
+    headerSize: 7.6,
+    row: 25.5,
+    extraLine: 13,
+    size: 10.8,
+    bulletLeft: 52,
+    valueLeft: 432,
+    footerH: 78,
+    totalSize: 21,
+    totalGreen: "#2e9e44",
+    totalRed: "#a8291c",
+  },
   colors: {
     green: "#00e600",
     header: "#4c4c4c",
@@ -412,8 +450,8 @@ export const G = {
 } as const;
 
 /** Rough line count for an item description, so long text gets a taller row. */
-export function descriptionLines(text: string): number {
-  const perLine = 50;
+export function descriptionLines(text: string, style: InvoiceStyle = "standard"): number {
+  const perLine = style === "simple" ? 42 : 50;
   let lines = 0;
   for (const part of (text || " ").split("\n")) {
     lines += Math.max(1, Math.ceil(part.length / perLine));
@@ -421,9 +459,11 @@ export function descriptionLines(text: string): number {
   return Math.min(lines, 6);
 }
 
-export function rowHeight(item: InvoiceItem | null): number {
-  if (!item) return G.table.row;
-  return G.table.row + (descriptionLines(item.description) - 1) * G.table.extraLine;
+export function rowHeight(item: InvoiceItem | null, style: InvoiceStyle = "standard"): number {
+  const base = style === "simple" ? G.simple.row : G.table.row;
+  const extra = style === "simple" ? G.simple.extraLine : G.table.extraLine;
+  if (!item) return base;
+  return base + (descriptionLines(item.description, style) - 1) * extra;
 }
 
 export type PageRow = { item: InvoiceItem | null; top: number; height: number; stripe: boolean };
@@ -435,7 +475,10 @@ export type PagePlan = { index: number; first: boolean; last: boolean; tableTop:
  * the table header repeated, and the totals, payment details and note always
  * sit at the bottom of the last page.
  */
-export function planPages(items: InvoiceItem[]): PagePlan[] {
+export function planPages(items: InvoiceItem[], style: InvoiceStyle = "standard"): PagePlan[] {
+  const simple = style === "simple";
+  const limitWithFooter = simple ? G.pageH - 40 - G.simple.footerH : G.rowsLimitWithFooter;
+  const rh = (item: InvoiceItem | null) => rowHeight(item, style);
   const pages: PagePlan[] = [];
   let i = 0;
   let stripeIndex = 0;
@@ -445,15 +488,19 @@ export function planPages(items: InvoiceItem[]): PagePlan[] {
     const rowsTop = tableTop + G.table.headerH;
     // Do the remaining items fit above the footer on this page?
     let need = 0;
-    for (let j = i; j < items.length; j += 1) need += rowHeight(items[j]);
-    const fitsWithFooter = rowsTop + need <= G.rowsLimitWithFooter + 0.01;
+    for (let j = i; j < items.length; j += 1) need += rh(items[j]);
+    const fitsWithFooter = rowsTop + need <= limitWithFooter + 0.01;
     const rows: PageRow[] = [];
     let y = rowsTop;
     if (fitsWithFooter) {
       for (; i < items.length; i += 1) {
-        const h = rowHeight(items[i]);
+        const h = rh(items[i]);
         rows.push({ item: items[i], top: y, height: h, stripe: stripeIndex++ % 2 === 1 });
         y += h;
+      }
+      if (simple) {
+        pages.push({ index: p, first, last: true, tableTop, rows, rowsEnd: y });
+        break;
       }
       // Empty striped rows down to the footer, like the paper template.
       while (y + G.table.row <= G.rowsLimitWithFooter + 0.01) {
@@ -463,9 +510,10 @@ export function planPages(items: InvoiceItem[]): PagePlan[] {
       pages.push({ index: p, first, last: true, tableTop, rows, rowsEnd: G.rowsLimitWithFooter });
       break;
     }
-    // Fill this page, keeping at least one item back for the last page.
-    while (i < items.length - 1) {
-      const h = rowHeight(items[i]);
+    // Fill this page, keeping a few items back so the last page never holds the total alone.
+    const keepBack = Math.min(3, items.length - i - 1);
+    while (i < items.length - keepBack) {
+      const h = rh(items[i]);
       if (y + h > G.rowsLimitNoFooter && rows.length > 0) break;
       rows.push({ item: items[i], top: y, height: h, stripe: stripeIndex++ % 2 === 1 });
       y += h;

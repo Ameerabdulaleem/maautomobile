@@ -24,6 +24,7 @@ export default async function InvoiceDeskPage({ searchParams }: { searchParams: 
   if (initial) initial = { ...initial, items: [...initial.items.map((it, i) => ({ ...it, id: `s${i}` })), emptyItem()] };
 
   const fresh: InvoiceData = {
+    style: d.style ?? "standard",
     title: d.title,
     business: d.business,
     to: "",
