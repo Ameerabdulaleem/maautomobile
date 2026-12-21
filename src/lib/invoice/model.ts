@@ -583,3 +583,53 @@ export function planPages(
   }
   return pages;
 }
+
+/* ---------- Two pasted lists: names and prices ---------- */
+
+const LIST_MARK = /^(?:[•●▪◦‣\-–—*·>]+\s*|\(?\d{1,3}[.):]\s*)/u;
+
+/** One clean entry per non empty line, with bullets and list numbers ("1.", "2)", "•") removed. */
+export function splitPastedList(text: string): string[] {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(CONTROL_CHARS, "").trim())
+    .filter((line) => line !== "")
+    .map((line) => line.replace(LIST_MARK, "").trim())
+    .filter((line) => line !== "")
+    .slice(0, LIMITS.items);
+}
+
+export type PairResult = { items: InvoiceItem[]; names: number; prices: number; unreadPrices: number };
+/* A name with its own price counts as priced when the two lists are compared. */
+
+/** Pairs a list of item names with a list of prices, line by line. */
+export function pairNameAndPriceLists(namesText: string, pricesText: string): PairResult {
+  const names = splitPastedList(namesText);
+  const prices = splitPastedList(pricesText);
+  let unreadPrices = 0;
+  const count = Math.max(names.length, prices.length);
+  const items: InvoiceItem[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const rawPrice = prices[i] ?? "";
+    const rawName = names[i] ?? "";
+    // A name line that already ends in a price ("Oil filter 10,000") fills both, when no price was pasted for it.
+    if (!rawPrice && rawName) {
+      const [single] = parsePastedItems(rawName);
+      if (single) {
+        items.push(single);
+        continue;
+      }
+    }
+    const value = rawPrice ? parseNumber(rawPrice) : null;
+    if (rawPrice && value === null) unreadPrices += 1;
+    items.push({
+      id: newItemId(),
+      description: rawName.slice(0, LIMITS.line),
+      quantity: "",
+      price: value !== null ? String(value) : rawPrice.slice(0, 40),
+      amount: "",
+    });
+  }
+  return { items, names: names.length, prices: prices.length, unreadPrices };
+}

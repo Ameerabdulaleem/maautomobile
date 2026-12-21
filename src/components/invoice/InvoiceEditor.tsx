@@ -13,6 +13,7 @@ import {
   type InvoiceItem,
   itemAmount,
   newItemId,
+  pairNameAndPriceLists,
   parsePastedItems,
   letterheadItemsTop,
   pdfFileName,
@@ -42,6 +43,8 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
   const [status, setStatus] = useState<{ tone: "ok" | "error" | "info"; text: string } | null>(null);
   const [busy, setBusy] = useState<Format | "save" | "ai" | null>(null);
   const [paste, setPaste] = useState("");
+  const [nameList, setNameList] = useState("");
+  const [priceList, setPriceList] = useState("");
   const [, startTransition] = useTransition();
   const router = useRouter();
 
@@ -100,6 +103,31 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
     });
     setStatus({ tone: "ok", text: `Added ${rows.length} item${rows.length === 1 ? "" : "s"}. Please check them before you download.` });
     setPaste("");
+  }
+
+  function fillFromTwoLists() {
+    const result = pairNameAndPriceLists(nameList, priceList);
+    if (!result.items.length) {
+      setStatus({ tone: "error", text: "Paste at least one item name or price first." });
+      return;
+    }
+    update((d) => ({ ...d, items: [...filledItems(d), ...result.items] }));
+    const notes: string[] = [];
+    if (result.prices > 0 && result.names !== result.prices) {
+      notes.push(
+        `The lists don't match: ${result.names} item name${result.names === 1 ? "" : "s"} and ${result.prices} price${result.prices === 1 ? "" : "s"}. They were paired from the top, so please check the rows at the end.`,
+      );
+    }
+    if (result.unreadPrices) notes.push(`${result.unreadPrices} price${result.unreadPrices === 1 ? " wasn't" : "s weren't"} a number, so please check them.`);
+    setStatus(
+      notes.length
+        ? { tone: "error", text: `Added ${result.items.length} items. ${notes.join(" ")}` }
+        : { tone: "ok", text: `Added ${result.items.length} items. Please check them before you download.` },
+    );
+    if (!notes.length) {
+      setNameList("");
+      setPriceList("");
+    }
   }
 
   async function readWithAi() {
@@ -332,6 +360,52 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
         </section>
 
         <section className={cardCls}>
+          <h2 className="font-semibold">Paste names and prices separately</h2>
+          <p className="mb-3 mt-1 text-sm text-ink/60">
+            Paste the item names in the first box and the prices in the second, one per line. Numbers like &ldquo;1.&rdquo; and bullets are
+            removed, and each name is paired with the price on the same line. A line like &ldquo;Oil filter 10,000&rdquo; fills both. This
+            works the same for all three styles.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="name-list" className={labelCls}>
+                Item names
+              </label>
+              <textarea
+                id="name-list"
+                rows={6}
+                value={nameList}
+                onChange={(e) => setNameList(e.target.value.slice(0, 8000))}
+                placeholder={"1. Oil filter\n2. Fuel pump\n3. Labour"}
+                className={inputCls}
+              />
+              <p className="mt-1 text-xs text-ink/50">{countLines(nameList)} names</p>
+            </div>
+            <div>
+              <label htmlFor="price-list" className={labelCls}>
+                Prices
+              </label>
+              <textarea
+                id="price-list"
+                rows={6}
+                inputMode="decimal"
+                value={priceList}
+                onChange={(e) => setPriceList(e.target.value.slice(0, 8000))}
+                placeholder={"10,000\n430,000\n30,000"}
+                className={inputCls}
+              />
+              <p className={`mt-1 text-xs ${countLines(priceList) !== countLines(nameList) && countLines(priceList) && countLines(nameList) ? "font-semibold text-red-600" : "text-ink/50"}`}>
+                {countLines(priceList)} prices
+                {countLines(priceList) !== countLines(nameList) && countLines(priceList) && countLines(nameList) ? " (not the same as the names)" : ""}
+              </p>
+            </div>
+          </div>
+          <button type="button" className={`${btnPrimary} mt-3`} disabled={!nameList.trim() && !priceList.trim()} onClick={fillFromTwoLists}>
+            Fill invoice
+          </button>
+        </section>
+
+        <section className={cardCls}>
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-semibold">Items</h2>
             <span className="text-xs text-ink/50">Quantity is optional. A name and a price is enough.</span>
@@ -486,6 +560,10 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
     <PrintPages data={cleanedPreview(data)} />
     </>
   );
+}
+
+function countLines(text: string): number {
+  return text.split("\n").filter((l) => l.trim() !== "").length;
 }
 
 function cleanedPreview(d: InvoiceData): InvoiceData {
