@@ -5,10 +5,14 @@ import {
   formatMoneyPlain,
   formatPriceCell,
   formatQuantity,
+  baseRow,
   G,
   itemAmount,
+  itemWeight,
   type InvoiceData,
   type PagePlan,
+  type Theme,
+  themeOf,
 } from "@/lib/invoice/model";
 
 const L = G.lh;
@@ -22,7 +26,9 @@ const lk = (n: number) => n * L.k;
 const C = G.colors;
 const pt = (n: number) => `${n}pt`;
 const MONT = "var(--font-inv), Montserrat, sans-serif";
-const HELV = "Helvetica, Arial, sans-serif";
+const HELV = "Helvetica, Arial, 'Liberation Sans', sans-serif";
+/** The Amount due figure, set larger than Subtotal and Total (same as the PDF). */
+const DUE_SIZE = 12.5;
 
 type Style = React.CSSProperties;
 const abs = (s: Style): Style => ({ position: "absolute", whiteSpace: "pre", ...s });
@@ -81,11 +87,11 @@ function Header({ data }: { data: InvoiceData }) {
   );
 }
 
-function TableHeader({ top }: { top: number }) {
+function TableHeader({ top, accent }: { top: number; accent: string }) {
   const cell: Style = { fontFamily: MONT, fontWeight: 500, fontSize: pt(G.label.size), color: "#fff", lineHeight: pt(G.table.headerH) };
   return (
     <>
-      <div style={abs({ left: pt(G.table.left), top: pt(top), width: pt(G.table.width), height: pt(G.table.headerH), background: C.header })} />
+      <div style={abs({ left: pt(G.table.left), top: pt(top), width: pt(G.table.width), height: pt(G.table.headerH), background: accent })} />
       <div style={abs({ ...cell, left: pt(G.cols.item[0] + G.itemPad), top: pt(top) })}>Item</div>
       <div style={abs({ ...cell, ...colBox(G.cols.qty), top: pt(top) })}>Quantity</div>
       <div style={abs({ ...cell, ...colBox(G.cols.price), top: pt(top) })}>Price</div>
@@ -94,7 +100,7 @@ function TableHeader({ top }: { top: number }) {
   );
 }
 
-function Footer({ data, top }: { data: InvoiceData; top: number }) {
+function Footer({ data, top, theme }: { data: InvoiceData; top: number; theme: Theme }) {
   const t = computeTotals(data);
   const pay = data.payment;
   const payLine: Style = { fontFamily: MONT, fontSize: pt(9.2), letterSpacing: pt(0.35), lineHeight: 1.2 };
@@ -118,7 +124,7 @@ function Footer({ data, top }: { data: InvoiceData; top: number }) {
       <div style={abs({ ...val, right: pt(50.7), top: pt(top + 46) })}>{formatMoney(t.subtotal, data.currency)}</div>
       <div style={abs({ ...lbl, right: pt(G.pageW - 401.9), top: pt(top + 70.5), color: C.totalGreen })}>Total:</div>
       <div style={abs({ ...val, right: pt(50.7), top: pt(top + 70.5) })}>{formatMoney(t.total, data.currency)}</div>
-      <div style={abs({ left: pt(341.1), top: pt(top + 92.3), width: pt(206), height: pt(1.8), background: C.header })} />
+      <div style={abs({ left: pt(341.1), top: pt(top + 92.3), width: pt(206), height: pt(1.8), background: theme.accent })} />
       <div
         style={abs({
           left: pt(339.4),
@@ -131,7 +137,19 @@ function Footer({ data, top }: { data: InvoiceData; top: number }) {
         })}
       />
       <div style={abs({ ...lbl, left: pt(344), top: pt(top + 108), color: C.red })}>Amount due:</div>
-      <div style={abs({ ...val, fontWeight: 700, right: pt(G.pageW - 546), top: pt(top + 108) })}>{formatMoney(t.amountDue, data.currency)}</div>
+      <div
+        style={abs({
+          ...val,
+          width: pt(160),
+          fontWeight: 700,
+          fontSize: pt(DUE_SIZE),
+          color: theme.total,
+          right: pt(G.pageW - 546),
+          top: pt(top + 99.5 + (26.2 - DUE_SIZE * 1.2) / 2),
+        })}
+      >
+        {formatMoney(t.amountDue, data.currency)}
+      </div>
 
       <div style={abs({ fontFamily: MONT, fontWeight: 600, fontSize: pt(9.2), lineHeight: 1.2, left: pt(11.4), top: pt(top + 139.5) })}>{data.noteTitle}</div>
       <div
@@ -153,11 +171,11 @@ function Footer({ data, top }: { data: InvoiceData; top: number }) {
 
 const S = G.simple;
 
-function SimpleTableHeader({ top }: { top: number }) {
+function SimpleTableHeader({ top, accent }: { top: number; accent: string }) {
   const cell: Style = { fontFamily: MONT, fontWeight: 600, fontSize: pt(S.headerSize), color: S.headerText, lineHeight: pt(G.table.headerH) };
   return (
     <>
-      <div style={abs({ left: pt(G.table.left), top: pt(top), width: pt(G.table.width), height: pt(G.table.headerH), background: S.headerBg })} />
+      <div style={abs({ left: pt(G.table.left), top: pt(top), width: pt(G.table.width), height: pt(G.table.headerH), background: accent })} />
       <div style={abs({ ...cell, left: pt(G.table.left + 15), top: pt(top) })}>Item</div>
       <div style={abs({ ...cell, ...colBox(G.cols.qty), top: pt(top) })}>Quantity</div>
       <div style={abs({ ...cell, ...colBox(G.cols.price), top: pt(top) })}>Price</div>
@@ -166,23 +184,26 @@ function SimpleTableHeader({ top }: { top: number }) {
   );
 }
 
-function SimpleBody({ data, page }: { data: InvoiceData; page: PagePlan }) {
-  const text: Style = { fontFamily: MONT, fontSize: pt(S.size), color: "#1b1b1b", lineHeight: 1.25 };
+function SimpleBody({ data, page, theme }: { data: InvoiceData; page: PagePlan; theme: Theme }) {
+  const size = S.size * theme.scale;
+  const dot = 3.8 * theme.scale;
+  const rowH = baseRow("simple", theme);
   return (
     <>
       {page.rows.map((row, r) => {
         if (!row.item) return null;
-        const top = row.top + (S.row - S.size * 1.25) / 2;
+        const text: Style = { fontFamily: MONT, fontSize: pt(size), color: theme.text, lineHeight: 1.25, fontWeight: itemWeight(row.item, "simple", theme.boldAll) };
+        const top = row.top + (rowH - size * 1.25) / 2;
         return (
           <div key={r}>
-            <div style={abs({ left: pt(S.bulletLeft), top: pt(top + S.size * 0.62 - 1.9), width: pt(3.8), height: pt(3.8), borderRadius: "50%", background: "#1b1b1b" })} />
+            <div style={abs({ left: pt(S.bulletLeft), top: pt(top + size * 0.62 - dot / 2), width: pt(dot), height: pt(dot), borderRadius: "50%", background: theme.text })} />
             <div
               style={abs({
                 ...text,
                 left: pt(S.bulletLeft + 8),
                 top: pt(top),
                 width: pt(G.cols.qty[0] - S.bulletLeft - 12),
-                lineHeight: pt(S.extraLine),
+                lineHeight: pt(S.extraLine * theme.scale),
                 whiteSpace: "pre-wrap",
                 overflowWrap: "anywhere",
               })}
@@ -203,12 +224,12 @@ function SimpleBody({ data, page }: { data: InvoiceData; page: PagePlan }) {
             textAlign: "center",
             fontFamily: MONT,
             fontWeight: 700,
-            fontSize: pt(S.totalSize),
+            fontSize: pt(S.totalSize * theme.scale),
             lineHeight: 1.2,
           })}
         >
           <span style={{ color: S.totalGreen }}>TOTAL: </span>
-          <span style={{ color: S.totalRed }}>{formatMoneyPlain(computeTotals(data).amountDue, data.currency)}</span>
+          <span style={{ color: theme.total }}>{formatMoneyPlain(computeTotals(data).amountDue, data.currency)}</span>
         </div>
       ) : null}
     </>
@@ -262,8 +283,10 @@ function LetterheadFrame({ data }: { data: InvoiceData }) {
   );
 }
 
-function LetterheadBody({ data, page }: { data: InvoiceData; page: PagePlan }) {
+function LetterheadBody({ data, page, theme }: { data: InvoiceData; page: PagePlan; theme: Theme }) {
   const text: Style = { fontFamily: MONT, fontWeight: 600, fontSize: pt(L.size), color: "#111", lineHeight: 1.2 };
+  const size = L.size * theme.scale;
+  const rowH = baseRow("letterhead", theme);
   return (
     <>
       {page.first && data.heading.trim() ? (
@@ -285,26 +308,29 @@ function LetterheadBody({ data, page }: { data: InvoiceData; page: PagePlan }) {
           {data.body}
         </div>
       ) : null}
-      {page.rows.map((row, r) =>
-        row.item ? (
+      {page.rows.map((row, r) => {
+        if (!row.item) return null;
+        const line: Style = { ...text, fontSize: pt(size), color: theme.text, fontWeight: itemWeight(row.item, "letterhead", theme.boldAll) };
+        const top = row.top + (rowH - size * 1.2) / 2 - (L.row - L.size * 1.2) / 2;
+        return (
           <div key={r}>
             <div
               style={abs({
-                ...text,
+                ...line,
                 left: pt(L.itemLeft),
-                top: pt(row.top),
+                top: pt(top),
                 width: pt(L.priceLeft - L.itemLeft - 12),
-                lineHeight: pt(L.extraLine),
+                lineHeight: pt(L.extraLine * theme.scale),
                 whiteSpace: "pre-wrap",
                 overflowWrap: "anywhere",
               })}
             >
               {row.item.quantity.trim() ? `${row.item.quantity.trim()} x ${row.item.description}` : row.item.description}
             </div>
-            <div style={abs({ ...text, left: pt(L.priceLeft), top: pt(row.top), color: L.green })}>{formatMoneyPlain(itemAmount(row.item), data.currency)}</div>
+            <div style={abs({ ...line, left: pt(L.priceLeft), top: pt(top), color: theme.accent })}>{formatMoneyPlain(itemAmount(row.item), data.currency)}</div>
           </div>
-        ) : null,
-      )}
+        );
+      })}
       {page.last && data.items.length > 0 ? (
         <div
           style={abs({
@@ -314,13 +340,13 @@ function LetterheadBody({ data, page }: { data: InvoiceData; page: PagePlan }) {
             textAlign: "center",
             fontFamily: MONT,
             fontWeight: 700,
-            fontSize: pt(L.totalSize),
+            fontSize: pt(L.totalSize * theme.scale),
             letterSpacing: pt(2.2),
             lineHeight: 1.2,
           })}
         >
           <span style={{ color: L.red }}>TOTAL : </span>
-          <span style={{ color: L.green }}>{formatMoneyPlain(computeTotals(data).amountDue, data.currency)}</span>
+          <span style={{ color: theme.total }}>{formatMoneyPlain(computeTotals(data).amountDue, data.currency)}</span>
         </div>
       ) : null}
     </>
@@ -328,14 +354,16 @@ function LetterheadBody({ data, page }: { data: InvoiceData; page: PagePlan }) {
 }
 
 export function InvoicePage({ data, page, pageCount }: { data: InvoiceData; page: PagePlan; pageCount: number }) {
-  const cell: Style = { fontFamily: MONT, fontSize: pt(G.label.size), lineHeight: 1.2 };
+  const theme = themeOf(data);
+  const cellSize = G.label.size * theme.scale;
+  const stdRow = baseRow("standard", theme);
   return (
     <div
       className="invoice-page"
       style={{ position: "relative", width: pt(G.pageW), height: pt(G.pageH), background: "#fff", color: C.ink, overflow: "hidden" }}
     >
       {data.style === "letterhead" ? <LetterheadFrame data={data} /> : null}
-      {data.style === "letterhead" ? <LetterheadBody data={data} page={page} /> : null}
+      {data.style === "letterhead" ? <LetterheadBody data={data} page={page} theme={theme} /> : null}
       {data.style === "letterhead" ? null : page.first ? (
         <Header data={data} />
       ) : (
@@ -343,10 +371,21 @@ export function InvoicePage({ data, page, pageCount }: { data: InvoiceData; page
           {`${data.title} ${data.invoiceNo}`.trim()} (continued)
         </div>
       )}
-      {data.style === "letterhead" ? null : data.style === "simple" ? <SimpleTableHeader top={page.tableTop} /> : <TableHeader top={page.tableTop} />}
-      {data.style === "simple" ? <SimpleBody data={data} page={page} /> : null}
+      {data.style === "letterhead" ? null : data.style === "simple" ? (
+        <SimpleTableHeader top={page.tableTop} accent={theme.accent} />
+      ) : (
+        <TableHeader top={page.tableTop} accent={theme.accent} />
+      )}
+      {data.style === "simple" ? <SimpleBody data={data} page={page} theme={theme} /> : null}
       {data.style === "standard" && page.rows.map((row, r) => {
-        const textTop = row.top + (G.table.row - G.label.size * 1.2) / 2;
+        const textTop = row.top + (stdRow - cellSize * 1.2) / 2;
+        const cell: Style = {
+          fontFamily: MONT,
+          fontSize: pt(cellSize),
+          lineHeight: 1.2,
+          color: theme.text,
+          fontWeight: row.item ? itemWeight(row.item, "standard", theme.boldAll) : 400,
+        };
         return (
           <div key={r}>
             {row.stripe ? (
@@ -360,7 +399,7 @@ export function InvoicePage({ data, page, pageCount }: { data: InvoiceData; page
                     left: pt(G.cols.item[0] + G.itemPad),
                     width: pt(G.cols.item[1] - G.cols.item[0] - G.itemPad - 6),
                     top: pt(textTop),
-                    lineHeight: pt(G.table.extraLine),
+                    lineHeight: pt(G.table.extraLine * theme.scale),
                     whiteSpace: "pre-wrap",
                     overflowWrap: "anywhere",
                   })}
@@ -375,7 +414,7 @@ export function InvoicePage({ data, page, pageCount }: { data: InvoiceData; page
           </div>
         );
       })}
-      {data.style === "standard" && page.last ? <Footer data={data} top={page.rowsEnd} /> : null}
+      {data.style === "standard" && page.last ? <Footer data={data} top={page.rowsEnd} theme={theme} /> : null}
       {pageCount > 1 ? (
         <div style={abs({ right: pt(18), bottom: pt(data.style === "letterhead" ? 64 : 10), fontFamily: MONT, fontSize: pt(7), color: "#777" })}>
           {`Page ${page.index + 1} of ${pageCount}`}

@@ -15,11 +15,14 @@ import {
   newItemId,
   pairNameAndPriceLists,
   parsePastedItems,
-  letterheadItemsTop,
+  defaultColors,
   pdfFileName,
-  planPages,
+  planFor,
+  SPACINGS,
   STYLES,
   TEMPLATE_DEFAULTS,
+  TEXT_SIZES,
+  themeOf,
   todayIso,
 } from "@/lib/invoice/model";
 import { InvoicePage } from "./InvoiceSheet";
@@ -49,10 +52,7 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
   const router = useRouter();
 
   const totals = useMemo(() => computeTotals(data), [data]);
-  const pages = useMemo(
-    () => planPages(data.items, data.style, letterheadItemsTop(data.heading, data.body)),
-    [data.items, data.style, data.heading, data.body],
-  );
+  const pages = useMemo(() => planFor(data), [data]);
 
   // Warn before leaving with unsaved changes.
   useEffect(() => {
@@ -74,6 +74,8 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
     update((d) => ({ ...d, payment: { ...d.payment, [key]: value } }));
   const setItem = (id: string, key: keyof InvoiceItem, value: string) =>
     update((d) => ({ ...d, items: d.items.map((it) => (it.id === id ? { ...it, [key]: value } : it)) }));
+  const toggleBold = (id: string) =>
+    update((d) => ({ ...d, items: d.items.map((it) => (it.id === id ? { ...it, bold: !it.bold } : it)) }));
   const removeItem = (id: string) =>
     update((d) => {
       const items = d.items.filter((it) => it.id !== id);
@@ -418,6 +420,16 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
                   <div className="mb-2 flex items-center gap-2 text-xs text-ink/50">
                     <span className="font-semibold">#{index + 1}</span>
                     <span className="ml-auto flex gap-1">
+                      <button
+                        type="button"
+                        aria-pressed={Boolean(item.bold) || data.boldAll}
+                        disabled={data.boldAll}
+                        title={data.boldAll ? "Every item is bold. Turn off Bold all items to choose one by one." : "Show this item in bold"}
+                        className={`rounded px-2 py-1 font-bold ${item.bold || data.boldAll ? "bg-ink text-white" : "hover:bg-black/5"} disabled:opacity-60`}
+                        onClick={() => toggleBold(item.id)}
+                      >
+                        B
+                      </button>
                       <button type="button" aria-label="Move up" className="rounded px-2 py-1 hover:bg-black/5" onClick={() => moveItem(item.id, -1)} disabled={index === 0}>
                         ↑
                       </button>
@@ -457,6 +469,8 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
             + Add item
           </button>
         </section>
+
+        <LookCard data={data} set={set} />
 
         <section className={`${cardCls} grid gap-4 sm:grid-cols-3`}>
           {(
@@ -562,6 +576,104 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
   );
 }
 
+type Setter = <K extends keyof InvoiceData>(key: K, value: InvoiceData[K]) => void;
+
+/** Text size, spacing, bold and colours. Every choice has a brand default and a way back to it. */
+function LookCard({ data, set }: { data: InvoiceData; set: Setter }) {
+  const theme = themeOf(data);
+  const brand = defaultColors(data.style);
+  const accentLabel = data.style === "letterhead" ? "Prices" : "Table header";
+  const totalLabel = data.style === "standard" ? "Amount due figure" : "Total figure";
+  const colours: { key: "textColor" | "accentColor" | "totalColor"; label: string; value: string; brand: string }[] = [
+    { key: "textColor", label: "Item text", value: theme.text, brand: brand.text },
+    { key: "accentColor", label: accentLabel, value: theme.accent, brand: brand.accent },
+    { key: "totalColor", label: totalLabel, value: theme.total, brand: brand.total },
+  ];
+  const changedLook = data.textScale !== 1 || data.spacing !== 1 || data.boldAll;
+  const changedColours = Boolean(data.textColor || data.accentColor || data.totalColor);
+  return (
+    <section className={`${cardCls} space-y-4`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="mr-auto font-semibold">Text and colours</h2>
+        {changedLook ? (
+          <button
+            type="button"
+            className="text-xs text-brand-700 hover:underline"
+            onClick={() => {
+              set("textScale", 1);
+              set("spacing", 1);
+              set("boldAll", false);
+            }}
+          >
+            Reset size and spacing
+          </button>
+        ) : null}
+      </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div>
+          <label htmlFor="look-size" className={labelCls}>
+            Text size
+          </label>
+          <select id="look-size" value={data.textScale} onChange={(e) => set("textScale", Number(e.target.value))} className={inputCls}>
+            {TEXT_SIZES.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="look-spacing" className={labelCls}>
+            Spacing between items
+          </label>
+          <select id="look-spacing" value={data.spacing} onChange={(e) => set("spacing", Number(e.target.value))} className={inputCls}>
+            {SPACINGS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <label className="flex items-center gap-2 self-end rounded-xl border border-black/10 px-3 py-2.5 text-sm">
+          <input type="checkbox" checked={data.boldAll} onChange={(e) => set("boldAll", e.target.checked)} className="h-4 w-4 accent-brand-600" />
+          Bold all items
+        </label>
+      </div>
+      <p className="text-xs text-ink/50">To bold just one item, press B on that item.</p>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {colours.map((c) => (
+          <div key={c.key} className="flex items-center gap-3 rounded-xl border border-black/10 px-3 py-2">
+            <input
+              id={`look-${c.key}`}
+              type="color"
+              value={c.value}
+              onChange={(e) => set(c.key, e.target.value.toLowerCase() === c.brand.toLowerCase() ? "" : e.target.value)}
+              className="h-9 w-11 cursor-pointer rounded border-0 bg-transparent p-0"
+            />
+            <label htmlFor={`look-${c.key}`} className="text-sm">
+              {c.label}
+              <span className="block text-xs text-ink/50">{data[c.key] ? "Your colour" : "Brand colour"}</span>
+            </label>
+          </div>
+        ))}
+      </div>
+      {changedColours ? (
+        <button
+          type="button"
+          className={`${btnGhost} w-full sm:w-auto`}
+          onClick={() => {
+            set("textColor", "");
+            set("accentColor", "");
+            set("totalColor", "");
+          }}
+        >
+          Reset to brand colours
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
 function countLines(text: string): number {
   return text.split("\n").filter((l) => l.trim() !== "").length;
 }
@@ -571,7 +683,7 @@ function cleanedPreview(d: InvoiceData): InvoiceData {
 }
 
 function Preview({ data }: { data: InvoiceData }) {
-  const pages = planPages(data.items, data.style, letterheadItemsTop(data.heading, data.body));
+  const pages = planFor(data);
   const ref = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(0.6);
   useEffect(() => {
@@ -596,7 +708,7 @@ function Preview({ data }: { data: InvoiceData }) {
 }
 
 function PrintPages({ data }: { data: InvoiceData }) {
-  const pages = planPages(data.items, data.style, letterheadItemsTop(data.heading, data.body));
+  const pages = planFor(data);
   return (
     <div className="invoice-print">
       {pages.map((page) => (

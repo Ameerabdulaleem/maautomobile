@@ -41,7 +41,7 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["@react-pdf/renderer", "pdfjs-dist", "@napi-rs/canvas"],
   // Fonts and logo the PDF reads from disk.
   outputFileTracingIncludes: {
-    "/invoice/export": ["./src/invoice-assets/**/*", "./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs"],
+    "/invoice/export": ["./src/invoice-assets/**/*", "./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs", "./node_modules/pdfjs-dist/standard_fonts/**/*"],
   },
   turbopack: {
     rules: {

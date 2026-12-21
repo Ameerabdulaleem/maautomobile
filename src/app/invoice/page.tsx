@@ -40,6 +40,12 @@ export default async function InvoiceDeskPage({ searchParams }: { searchParams: 
     note: d.note,
     heading: "",
     body: "",
+    textScale: 1,
+    spacing: 1,
+    boldAll: false,
+    textColor: "",
+    accentColor: "",
+    totalColor: "",
   };
 
   return (

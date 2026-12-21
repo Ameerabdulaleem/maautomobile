@@ -37,6 +37,8 @@ export type InvoiceItem = {
   price: string;
   /** Optional manual amount. Blank means work it out from quantity and price. */
   amount: string;
+  /** Simple list and letterhead: show this line in bold. */
+  bold?: boolean;
 };
 
 export type BusinessDetails = {
@@ -91,7 +93,41 @@ export type InvoiceData = {
   /** Letterhead only: an optional heading line and free text above the items. */
   heading: string;
   body: string;
+  /** Simple list and letterhead look: text size, line spacing and bold for every line. */
+  textScale: number;
+  spacing: number;
+  boldAll: boolean;
+  /** Optional colours ("#rrggbb"). Blank keeps the style's own brand colour. */
+  textColor: string;
+  accentColor: string;
+  totalColor: string;
 };
+
+const HEX = /^#[0-9a-f]{6}$/i;
+export function colorOr(value: string | undefined, fallback: string): string {
+  return value && HEX.test(value) ? value : fallback;
+}
+
+export const TEXT_SIZES = [
+  { value: 0.9, label: "Small" },
+  { value: 1, label: "Normal" },
+  { value: 1.15, label: "Large" },
+  { value: 1.3, label: "Extra large" },
+] as const;
+
+export const SPACINGS = [
+  { value: 1, label: "Normal" },
+  { value: 1.25, label: "Roomy" },
+  { value: 1.5, label: "Extra roomy" },
+] as const;
+
+export type ListLook = { scale: number; spacing: number; boldAll: boolean };
+
+export function lookOf(d: Pick<InvoiceData, "textScale" | "spacing" | "boldAll">): ListLook {
+  const scale = Number.isFinite(d.textScale) ? Math.min(1.5, Math.max(0.8, d.textScale)) : 1;
+  const spacing = Number.isFinite(d.spacing) ? Math.min(2, Math.max(1, d.spacing)) : 1;
+  return { scale, spacing, boldAll: Boolean(d.boldAll) };
+}
 
 /** Saved defaults for the parts of the invoice that rarely change. */
 export type InvoiceDefaults = {
@@ -154,7 +190,7 @@ export function newItemId(): string {
 }
 
 export function emptyItem(): InvoiceItem {
-  return { id: newItemId(), description: "", quantity: "", price: "", amount: "" };
+  return { id: newItemId(), description: "", quantity: "", price: "", amount: "", bold: false };
 }
 
 /**
@@ -328,6 +364,7 @@ export function sanitizeInvoice(value: unknown): InvoiceData {
       quantity: cleanText(i.quantity, 30),
       price: cleanText(i.price, 40),
       amount: cleanText(i.amount, 40),
+      bold: i.bold === true,
     };
   });
   return {
@@ -347,6 +384,12 @@ export function sanitizeInvoice(value: unknown): InvoiceData {
     note: cleanText(d.note, LIMITS.block, true),
     heading: cleanText(d.heading, LIMITS.line),
     body: cleanText(d.body, 3000, true),
+    textScale: lookOf({ textScale: Number(d.textScale), spacing: 1, boldAll: false }).scale,
+    spacing: lookOf({ textScale: 1, spacing: Number(d.spacing), boldAll: false }).spacing,
+    boldAll: d.boldAll === true,
+    textColor: typeof d.textColor === "string" && HEX.test(d.textColor) ? d.textColor : "",
+    accentColor: typeof d.accentColor === "string" && HEX.test(d.accentColor) ? d.accentColor : "",
+    totalColor: typeof d.totalColor === "string" && HEX.test(d.totalColor) ? d.totalColor : "",
   };
 }
 
@@ -444,8 +487,8 @@ export const G = {
   rowsLimitNoFooter: 806,
   footerHeight: 228,
   simple: {
-    headerBg: "#c8c6e4",
-    headerText: "#3d3d3d",
+    headerBg: "#119a2b",
+    headerText: "#ffffff",
     headerSize: 7.6,
     row: 25.5,
     extraLine: 13,
@@ -487,13 +530,14 @@ export const G = {
     totalGreen: "#1fcf1f",
     dueBox: "#e5e5e5",
     link: "#1f3ff5",
+    dueGreen: "#13a03a",
     ink: "#111111",
   },
 } as const;
 
 /** Rough line count for an item description, so long text gets a taller row. */
-export function descriptionLines(text: string, style: InvoiceStyle = "standard"): number {
-  const perLine = style === "simple" ? 42 : style === "letterhead" ? 44 : 50;
+export function descriptionLines(text: string, style: InvoiceStyle = "standard", scale = 1): number {
+  const perLine = Math.floor((style === "simple" ? 42 : style === "letterhead" ? 44 : 50) / scale);
   let lines = 0;
   for (const part of (text || " ").split("\n")) {
     lines += Math.max(1, Math.ceil(part.length / perLine));
@@ -501,11 +545,21 @@ export function descriptionLines(text: string, style: InvoiceStyle = "standard")
   return Math.min(lines, 6);
 }
 
-export function rowHeight(item: InvoiceItem | null, style: InvoiceStyle = "standard"): number {
-  const base = style === "simple" ? G.simple.row : style === "letterhead" ? G.lh.row : G.table.row;
-  const extra = style === "simple" ? G.simple.extraLine : style === "letterhead" ? G.lh.extraLine : G.table.extraLine;
+/** Height of one list row before extra lines, for the chosen text size and spacing. */
+export function baseRow(style: InvoiceStyle, look: ListLook = { scale: 1, spacing: 1, boldAll: false }): number {
+  const row = style === "simple" ? G.simple.row : style === "letterhead" ? G.lh.row : G.table.row;
+  return row * look.scale * look.spacing;
+}
+
+export function rowHeight(
+  item: InvoiceItem | null,
+  style: InvoiceStyle = "standard",
+  look: ListLook = { scale: 1, spacing: 1, boldAll: false },
+): number {
+  const base = baseRow(style, look);
+  const extra = (style === "simple" ? G.simple.extraLine : style === "letterhead" ? G.lh.extraLine : G.table.extraLine) * look.scale;
   if (!item) return base;
-  return base + (descriptionLines(item.description, style) - 1) * extra;
+  return base + (descriptionLines(item.description, style, look.scale) - 1) * extra;
 }
 
 export type PageRow = { item: InvoiceItem | null; top: number; height: number; stripe: boolean };
@@ -533,12 +587,18 @@ export function planPages(
   items: InvoiceItem[],
   style: InvoiceStyle = "standard",
   firstTop: number = G.lh.contentTop,
+  look: ListLook = { scale: 1, spacing: 1, boldAll: false },
 ): PagePlan[] {
   const simple = style === "simple" || style === "letterhead";
   const lh = style === "letterhead";
-  const limitWithFooter = lh ? G.lh.limitWithTotal : simple ? G.pageH - 40 - G.simple.footerH : G.rowsLimitWithFooter;
+  const totalRoom = (G.simple.totalSize * (look.scale - 1)) * 1.2;
+  const limitWithFooter = lh
+    ? G.lh.limitWithTotal - totalRoom
+    : simple
+      ? G.pageH - 40 - G.simple.footerH - totalRoom
+      : G.rowsLimitWithFooter;
   const limitNoFooter = lh ? G.lh.limitNoTotal : G.rowsLimitNoFooter;
-  const rh = (item: InvoiceItem | null) => rowHeight(item, style);
+  const rh = (item: InvoiceItem | null) => rowHeight(item, style, look);
   const pages: PagePlan[] = [];
   let i = 0;
   let stripeIndex = 0;
@@ -563,9 +623,10 @@ export function planPages(
         break;
       }
       // Empty striped rows down to the footer, like the paper template.
-      while (y + G.table.row <= G.rowsLimitWithFooter + 0.01) {
-        rows.push({ item: null, top: y, height: G.table.row, stripe: stripeIndex++ % 2 === 1 });
-        y += G.table.row;
+      const filler = rh(null);
+      while (y + filler <= G.rowsLimitWithFooter + 0.01) {
+        rows.push({ item: null, top: y, height: filler, stripe: stripeIndex++ % 2 === 1 });
+        y += filler;
       }
       pages.push({ index: p, first, last: true, tableTop, rows, rowsEnd: G.rowsLimitWithFooter });
       break;
@@ -632,4 +693,35 @@ export function pairNameAndPriceLists(namesText: string, pricesText: string): Pa
     });
   }
   return { items, names: names.length, prices: prices.length, unreadPrices };
+}
+
+/** Pages for an invoice, using its style and look. */
+export function planFor(d: InvoiceData): PagePlan[] {
+  return planPages(d.items, d.style, letterheadItemsTop(d.heading, d.body), lookOf(d));
+}
+
+/** The brand colours each style uses when no colour is chosen. */
+export function defaultColors(style: InvoiceStyle): { text: string; accent: string; total: string } {
+  if (style === "simple") return { text: "#1b1b1b", accent: G.simple.headerBg, total: G.simple.totalRed };
+  if (style === "letterhead") return { text: "#111111", accent: G.lh.green, total: G.lh.green };
+  return { text: G.colors.ink, accent: G.colors.header, total: G.colors.dueGreen };
+}
+
+export type Theme = ListLook & { text: string; accent: string; total: string };
+
+/** Size, spacing, bold and colours in one place, with brand colours where none is chosen. */
+export function themeOf(d: InvoiceData): Theme {
+  const def = defaultColors(d.style);
+  return {
+    ...lookOf(d),
+    text: colorOr(d.textColor, def.text),
+    accent: colorOr(d.accentColor, def.accent),
+    total: colorOr(d.totalColor, def.total),
+  };
+}
+
+/** Font weight for an item line: the style's normal weight, or bold when asked. */
+export function itemWeight(item: InvoiceItem, style: InvoiceStyle, boldAll: boolean): number {
+  if (boldAll || item.bold) return 700;
+  return style === "letterhead" ? 600 : 400;
 }

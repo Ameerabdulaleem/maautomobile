@@ -1,4 +1,5 @@
 import "server-only";
+import path from "node:path";
 import { type Canvas, createCanvas } from "@napi-rs/canvas";
 
 /*
@@ -17,8 +18,10 @@ export async function pdfToImage(pdf: Buffer, format: "png" | "jpeg"): Promise<B
   const g = globalThis as { pdfjsWorker?: unknown };
   if (!g.pdfjsWorker) g.pdfjsWorker = await import("pdfjs-dist/legacy/build/pdf.worker.mjs");
   // Fonts are drawn as shapes (no system fonts), so the picture matches the PDF exactly.
+  // Every invoice font travels inside the PDF; the standard font files are only a fallback.
   const task = pdfjs.getDocument({
     data: new Uint8Array(pdf),
+    standardFontDataUrl: path.join(process.cwd(), "node_modules", "pdfjs-dist", "standard_fonts") + path.sep,
     useSystemFonts: false,
     disableFontFace: true,
     verbosity: 0,
