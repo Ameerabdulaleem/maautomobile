@@ -1,0 +1,518 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { saveDefaultsAction, saveInvoiceAction } from "@/app/invoice/actions";
+import {
+  computeTotals,
+  CURRENCIES,
+  emptyItem,
+  formatMoney,
+  type InvoiceData,
+  type InvoiceDefaults,
+  type InvoiceItem,
+  itemAmount,
+  newItemId,
+  parsePastedItems,
+  pdfFileName,
+  planPages,
+  TEMPLATE_DEFAULTS,
+  todayIso,
+} from "@/lib/invoice/model";
+import { InvoicePage } from "./InvoiceSheet";
+import { btnGhost, btnPrimary, cardCls, inputCls, labelCls } from "./ui";
+
+type Props = {
+  initial: InvoiceData;
+  recordId: string | null;
+  defaults: InvoiceDefaults;
+  isAdmin: boolean;
+  aiEnabled: boolean;
+  nextNumber: string;
+};
+
+type Format = "pdf" | "png" | "jpeg";
+
+export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin, aiEnabled, nextNumber }: Props) {
+  const [data, setData] = useState<InvoiceData>(initial);
+  const [recordId, setRecordId] = useState<string | null>(initialId);
+  const [dirty, setDirty] = useState(false);
+  const [status, setStatus] = useState<{ tone: "ok" | "error" | "info"; text: string } | null>(null);
+  const [busy, setBusy] = useState<Format | "save" | "ai" | null>(null);
+  const [paste, setPaste] = useState("");
+  const [, startTransition] = useTransition();
+  const router = useRouter();
+
+  const totals = useMemo(() => computeTotals(data), [data]);
+  const pages = useMemo(() => planPages(data.items), [data.items]);
+
+  // Warn before leaving with unsaved changes.
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      if (dirty) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  function update(change: (d: InvoiceData) => InvoiceData) {
+    setData((d) => change(d));
+    setDirty(true);
+  }
+  const set = <K extends keyof InvoiceData>(key: K, value: InvoiceData[K]) => update((d) => ({ ...d, [key]: value }));
+  const setBusiness = (key: keyof InvoiceData["business"], value: string) =>
+    update((d) => ({ ...d, business: { ...d.business, [key]: value } }));
+  const setPayment = (key: keyof InvoiceData["payment"], value: string) =>
+    update((d) => ({ ...d, payment: { ...d.payment, [key]: value } }));
+  const setItem = (id: string, key: keyof InvoiceItem, value: string) =>
+    update((d) => ({ ...d, items: d.items.map((it) => (it.id === id ? { ...it, [key]: value } : it)) }));
+  const removeItem = (id: string) =>
+    update((d) => {
+      const items = d.items.filter((it) => it.id !== id);
+      return { ...d, items: items.length ? items : [emptyItem()] };
+    });
+  const moveItem = (id: string, dir: -1 | 1) =>
+    update((d) => {
+      const items = [...d.items];
+      const i = items.findIndex((it) => it.id === id);
+      const j = i + dir;
+      if (i < 0 || j < 0 || j >= items.length) return d;
+      [items[i], items[j]] = [items[j], items[i]];
+      return { ...d, items };
+    });
+  const addItem = () => update((d) => ({ ...d, items: [...d.items, emptyItem()] }));
+
+  const filledItems = (d: InvoiceData) => d.items.filter((it) => it.description.trim() || it.price.trim() || it.amount.trim());
+
+  function addPastedRows(rows: InvoiceItem[], customer?: string) {
+    if (!rows.length) {
+      setStatus({ tone: "error", text: "I couldn't find any items in that message. Put one item and its price on each line." });
+      return;
+    }
+    update((d) => {
+      const kept = filledItems(d);
+      return { ...d, to: customer && !d.to.trim() ? customer : d.to, items: [...kept, ...rows] };
+    });
+    setStatus({ tone: "ok", text: `Added ${rows.length} item${rows.length === 1 ? "" : "s"}. Please check them before you download.` });
+    setPaste("");
+  }
+
+  async function readWithAi() {
+    setBusy("ai");
+    setStatus(null);
+    try {
+      const res = await fetch("/invoice/read-message", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: paste }),
+      });
+      const body = (await res.json()) as { error?: string; customer?: string; items?: { description: string; quantity: string; price: string }[] };
+      if (!res.ok) throw new Error(body.error || "The AI reader failed.");
+      addPastedRows(
+        (body.items ?? []).map((i) => ({ id: newItemId(), description: i.description, quantity: i.quantity, price: i.price, amount: "" })),
+        body.customer,
+      );
+    } catch (e) {
+      setStatus({ tone: "error", text: e instanceof Error ? e.message : "The AI reader failed." });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function cleaned(): InvoiceData {
+    const items = filledItems(data);
+    return { ...data, items };
+  }
+
+  async function save(quiet = false): Promise<boolean> {
+    setBusy((b) => b ?? "save");
+    const result = await saveInvoiceAction(recordId, cleaned());
+    setBusy((b) => (b === "save" ? null : b));
+    if (result.error || !result.id) {
+      setStatus({ tone: "error", text: result.error ?? "The invoice could not be saved." });
+      return false;
+    }
+    setRecordId(result.id);
+    setDirty(false);
+    window.history.replaceState(null, "", `/invoice?id=${result.id}`);
+    if (!quiet) setStatus({ tone: "ok", text: "Saved. You'll find it under Saved invoices." });
+    return true;
+  }
+
+  async function download(format: Format) {
+    setBusy(format);
+    setStatus({ tone: "info", text: format === "pdf" ? "Making the PDF…" : "Making a sharp image…" });
+    try {
+      await save(true);
+      const res = await fetch("/invoice/export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ format, invoice: cleaned() }),
+      });
+      if (res.status === 401) {
+        router.push("/invoice/login");
+        return;
+      }
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || "The file could not be made.");
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = pdfFileName(data.invoiceNo).replace(/\.pdf$/, format === "pdf" ? ".pdf" : format === "png" ? ".png" : ".jpg");
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      setStatus({ tone: "ok", text: "Downloaded and saved." });
+    } catch (e) {
+      setStatus({ tone: "error", text: e instanceof Error ? e.message : "The file could not be made." });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function startNew() {
+    if (dirty && !window.confirm("Start a new invoice? Changes you haven't saved will be lost.")) return;
+    setDirty(false);
+    window.location.assign(new URL("/invoice", window.location.origin));
+  }
+
+  function saveAsDefaults() {
+    startTransition(async () => {
+      const res = await saveDefaultsAction({
+        title: data.title,
+        business: data.business,
+        payment: data.payment,
+        noteTitle: data.noteTitle,
+        note: data.note,
+        currency: data.currency,
+      });
+      setStatus({ tone: res.error ? "error" : "ok", text: res.error ?? res.ok ?? "Saved." });
+    });
+  }
+
+  function applyDefaults(source: InvoiceDefaults) {
+    update((d) => ({
+      ...d,
+      title: source.title,
+      business: { ...source.business },
+      payment: { ...source.payment },
+      noteTitle: source.noteTitle,
+      note: source.note,
+    }));
+  }
+
+  return (
+    <>
+    <div className="mx-auto grid max-w-7xl gap-6 px-4 py-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] print:hidden">
+      {/* ---------- Form ---------- */}
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="mr-auto text-2xl font-semibold">{recordId ? "Edit invoice" : "New invoice"}</h1>
+          <button type="button" className={btnGhost} onClick={startNew}>
+            New
+          </button>
+          <button type="button" className={btnPrimary} onClick={() => save()} disabled={busy !== null}>
+            {busy === "save" ? "Saving…" : dirty ? "Save" : "Saved"}
+          </button>
+        </div>
+
+        {status ? (
+          <p
+            role={status.tone === "error" ? "alert" : "status"}
+            className={`rounded-xl px-3 py-2 text-sm ${
+              status.tone === "error" ? "bg-red-50 text-red-700" : status.tone === "ok" ? "bg-brand-50 text-brand-800" : "bg-black/5 text-ink/70"
+            }`}
+          >
+            {status.text}
+          </p>
+        ) : null}
+
+        <section className={`${cardCls} grid gap-4 sm:grid-cols-2`}>
+          <div className="sm:col-span-2">
+            <label htmlFor="to" className={labelCls}>
+              To (customer)
+            </label>
+            <textarea id="to" rows={2} value={data.to} onChange={(e) => set("to", e.target.value)} placeholder="Customer name, phone or address" className={inputCls} />
+          </div>
+          <div>
+            <label htmlFor="no" className={labelCls}>
+              Invoice No
+            </label>
+            <input id="no" value={data.invoiceNo} onChange={(e) => set("invoiceNo", e.target.value)} className={inputCls} />
+            {!recordId && data.invoiceNo !== nextNumber ? (
+              <button type="button" className="mt-1 text-xs text-brand-700 hover:underline" onClick={() => set("invoiceNo", nextNumber)}>
+                Use next number ({nextNumber})
+              </button>
+            ) : null}
+          </div>
+          <div>
+            <label htmlFor="date" className={labelCls}>
+              Date
+            </label>
+            <div className="flex gap-2">
+              <input id="date" type="date" value={/^\d{4}-\d{2}-\d{2}$/.test(data.date) ? data.date : ""} onChange={(e) => set("date", e.target.value)} className={inputCls} />
+              <button type="button" className={`${btnGhost} px-3`} onClick={() => set("date", todayIso())}>
+                Today
+              </button>
+            </div>
+          </div>
+          <div className="sm:col-span-2">
+            <label htmlFor="cur" className={labelCls}>
+              Currency
+            </label>
+            <select id="cur" value={data.currency} onChange={(e) => set("currency", e.target.value)} className={inputCls}>
+              {CURRENCIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </section>
+
+        <section className={cardCls}>
+          <h2 className="font-semibold">Paste a message</h2>
+          <p className="mb-3 mt-1 text-sm text-ink/60">
+            Paste a list like &ldquo;Back shocks 230,000&rdquo;, one item per line, and the items are filled in for you.
+          </p>
+          <textarea
+            rows={4}
+            value={paste}
+            onChange={(e) => setPaste(e.target.value.slice(0, 8000))}
+            placeholder={"• Back shocks 230,000\n• Engine oil 50,000\n• Labour 30,000"}
+            aria-label="Pasted message"
+            className={inputCls}
+          />
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button type="button" className={btnPrimary} disabled={!paste.trim()} onClick={() => addPastedRows(parsePastedItems(paste))}>
+              Fill items from message
+            </button>
+            <button type="button" className={btnGhost} disabled={!aiEnabled || !paste.trim() || busy !== null} onClick={readWithAi}>
+              {busy === "ai" ? "Reading…" : "Read with AI"}
+            </button>
+            {!aiEnabled ? <span className="text-xs text-ink/50">AI reading switches on once an AI key is added.</span> : null}
+          </div>
+        </section>
+
+        <section className={cardCls}>
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="font-semibold">Items</h2>
+            <span className="text-xs text-ink/50">Quantity is optional. A name and a price is enough.</span>
+          </div>
+          <ol className="space-y-3">
+            {data.items.map((item, index) => {
+              const auto = itemAmount({ ...item, amount: "" });
+              return (
+                <li key={item.id} className="rounded-xl border border-black/5 bg-[#fafbfa] p-3">
+                  <div className="mb-2 flex items-center gap-2 text-xs text-ink/50">
+                    <span className="font-semibold">#{index + 1}</span>
+                    <span className="ml-auto flex gap-1">
+                      <button type="button" aria-label="Move up" className="rounded px-2 py-1 hover:bg-black/5" onClick={() => moveItem(item.id, -1)} disabled={index === 0}>
+                        ↑
+                      </button>
+                      <button type="button" aria-label="Move down" className="rounded px-2 py-1 hover:bg-black/5" onClick={() => moveItem(item.id, 1)} disabled={index === data.items.length - 1}>
+                        ↓
+                      </button>
+                      <button type="button" className="rounded px-2 py-1 text-red-600 hover:bg-red-50" onClick={() => removeItem(item.id)}>
+                        Remove
+                      </button>
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-[minmax(0,3fr)_minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1.4fr)]">
+                    <input
+                      aria-label={`Item ${index + 1}`}
+                      value={item.description}
+                      onChange={(e) => setItem(item.id, "description", e.target.value)}
+                      placeholder="Item, task, material or equipment"
+                      className={`${inputCls} col-span-2 sm:col-span-1`}
+                    />
+                    <input aria-label={`Quantity ${index + 1}`} inputMode="decimal" value={item.quantity} onChange={(e) => setItem(item.id, "quantity", e.target.value)} placeholder="Qty" className={inputCls} />
+                    <input aria-label={`Price ${index + 1}`} inputMode="decimal" value={item.price} onChange={(e) => setItem(item.id, "price", e.target.value)} placeholder="Price" className={inputCls} />
+                    <input
+                      aria-label={`Amount ${index + 1}`}
+                      inputMode="decimal"
+                      value={item.amount}
+                      onChange={(e) => setItem(item.id, "amount", e.target.value)}
+                      placeholder={auto === null ? "Amount" : formatMoney(auto, data.currency)}
+                      title="Worked out for you. Type here only to use a different amount."
+                      className={`${inputCls} col-span-2 sm:col-span-1`}
+                    />
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+          <button type="button" className={`${btnGhost} mt-3 w-full`} onClick={addItem}>
+            + Add item
+          </button>
+        </section>
+
+        <section className={`${cardCls} grid gap-4 sm:grid-cols-3`}>
+          {(
+            [
+              ["subtotal", "Subtotal", totals.subtotal],
+              ["total", "Total", totals.total],
+              ["amountDue", "Amount due", totals.amountDue],
+            ] as const
+          ).map(([key, label, value]) => (
+            <div key={key}>
+              <label htmlFor={key} className={labelCls}>
+                {label}
+              </label>
+              <input
+                id={key}
+                inputMode="decimal"
+                value={data[key]}
+                onChange={(e) => set(key, e.target.value)}
+                placeholder={formatMoney(value, data.currency)}
+                className={inputCls}
+              />
+              <p className="mt-1 text-xs text-ink/50">
+                {data[key].trim() ? (
+                  <button type="button" className="text-brand-700 hover:underline" onClick={() => set(key, "")}>
+                    Use worked out figure
+                  </button>
+                ) : (
+                  "Worked out for you. Type to change it."
+                )}
+              </p>
+            </div>
+          ))}
+        </section>
+
+        <details className={cardCls}>
+          <summary className="cursor-pointer font-semibold">Company, bank and note details</summary>
+          <p className="mt-1 text-sm text-ink/60">
+            Change anything here for this invoice.{isAdmin ? " Save it as the default to use it on every new invoice." : ""}
+          </p>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <TextField label="Company name" value={data.business.name} onChange={(v) => setBusiness("name", v)} />
+            <TextField label="RC number line" value={data.business.rc} onChange={(v) => setBusiness("rc", v)} />
+            <TextField label="Phone" value={data.business.phone} onChange={(v) => setBusiness("phone", v)} />
+            <TextField label="Email" value={data.business.email} onChange={(v) => setBusiness("email", v)} />
+            <TextArea label="Address (one line per row)" rows={4} value={data.business.address} onChange={(v) => setBusiness("address", v)} />
+            <TextArea label="Tagline under the logo" rows={4} value={data.business.tagline} onChange={(v) => setBusiness("tagline", v)} />
+            <TextField label="Payment heading" value={data.payment.heading} onChange={(v) => setPayment("heading", v)} />
+            <TextField label="Payment line" value={data.payment.intro} onChange={(v) => setPayment("intro", v)} />
+            <TextField label="Account number" value={data.payment.accountNo} onChange={(v) => setPayment("accountNo", v)} inputMode="numeric" />
+            <TextField label="Account name" value={data.payment.accountName} onChange={(v) => setPayment("accountName", v)} />
+            <TextField label="Bank" value={data.payment.bank} onChange={(v) => setPayment("bank", v)} />
+            <TextField label="Thank you line" value={data.payment.thanks} onChange={(v) => setPayment("thanks", v)} />
+            <TextField label="Document title" value={data.title} onChange={(v) => set("title", v)} />
+            <TextField label="Note heading" value={data.noteTitle} onChange={(v) => set("noteTitle", v)} />
+            <div className="sm:col-span-2">
+              <TextArea label="Note (disclaimer)" rows={6} value={data.note} onChange={(v) => set("note", v)} />
+            </div>
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {isAdmin ? (
+              <button type="button" className={btnPrimary} onClick={saveAsDefaults}>
+                Save as default for new invoices
+              </button>
+            ) : null}
+            <button type="button" className={btnGhost} onClick={() => applyDefaults(defaults)}>
+              Use saved defaults
+            </button>
+            <button type="button" className={btnGhost} onClick={() => applyDefaults({ ...TEMPLATE_DEFAULTS, payment: { ...TEMPLATE_DEFAULTS.payment, accountNo: data.payment.accountNo } })}>
+              Reset wording to the template
+            </button>
+          </div>
+        </details>
+      </div>
+
+      {/* ---------- Preview and downloads ---------- */}
+      <div className="lg:sticky lg:top-20 lg:self-start">
+        <div className={`${cardCls} mb-3 flex flex-wrap items-center gap-2`}>
+          <span className="mr-auto text-sm font-semibold">
+            {pages.length} page{pages.length === 1 ? "" : "s"} · {formatMoney(totals.amountDue, data.currency)}
+          </span>
+          <button type="button" className={btnPrimary} disabled={busy !== null} onClick={() => download("pdf")}>
+            {busy === "pdf" ? "Making…" : "PDF"}
+          </button>
+          <button type="button" className={btnGhost} disabled={busy !== null} onClick={() => download("png")}>
+            {busy === "png" ? "Making…" : "PNG"}
+          </button>
+          <button type="button" className={btnGhost} disabled={busy !== null} onClick={() => download("jpeg")}>
+            {busy === "jpeg" ? "Making…" : "JPEG"}
+          </button>
+          <button type="button" className={btnGhost} onClick={() => window.print()}>
+            Print
+          </button>
+        </div>
+        <Preview data={cleanedPreview(data)} />
+      </div>
+
+    </div>
+    {/* Full size pages used only when printing. */}
+    <PrintPages data={cleanedPreview(data)} />
+    </>
+  );
+}
+
+function cleanedPreview(d: InvoiceData): InvoiceData {
+  return { ...d, items: d.items.filter((it) => it.description.trim() || it.price.trim() || it.amount.trim()) };
+}
+
+function Preview({ data }: { data: InvoiceData }) {
+  const pages = planPages(data.items);
+  const ref = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(0.6);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const obs = new ResizeObserver(([entry]) => setScale(entry.contentRect.width / ((595.28 * 96) / 72)));
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+  const pageH = (841.89 * 96) / 72;
+  return (
+    <div ref={ref} className="max-h-[80vh] space-y-3 overflow-y-auto rounded-2xl bg-[#d9ddd9] p-2" aria-label="Invoice preview">
+      {pages.map((page) => (
+        <div key={page.index} className="overflow-hidden rounded shadow-lg" style={{ height: pageH * scale }}>
+          <div style={{ transform: `scale(${scale})`, transformOrigin: "top left" }}>
+            <InvoicePage data={data} page={page} pageCount={pages.length} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function PrintPages({ data }: { data: InvoiceData }) {
+  const pages = planPages(data.items);
+  return (
+    <div className="invoice-print">
+      {pages.map((page) => (
+        <InvoicePage key={page.index} data={data} page={page} pageCount={pages.length} />
+      ))}
+    </div>
+  );
+}
+
+function TextField(props: { label: string; value: string; onChange: (v: string) => void; inputMode?: "numeric" }) {
+  const id = `d-${props.label.replace(/\W+/g, "-").toLowerCase()}`;
+  return (
+    <div>
+      <label htmlFor={id} className={labelCls}>
+        {props.label}
+      </label>
+      <input id={id} value={props.value} inputMode={props.inputMode} onChange={(e) => props.onChange(e.target.value)} className={inputCls} />
+    </div>
+  );
+}
+
+function TextArea(props: { label: string; value: string; rows: number; onChange: (v: string) => void }) {
+  const id = `d-${props.label.replace(/\W+/g, "-").toLowerCase()}`;
+  return (
+    <div>
+      <label htmlFor={id} className={labelCls}>
+        {props.label}
+      </label>
+      <textarea id={id} rows={props.rows} value={props.value} onChange={(e) => props.onChange(e.target.value)} className={inputCls} />
+    </div>
+  );
+}

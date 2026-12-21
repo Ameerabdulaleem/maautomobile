@@ -1,0 +1,477 @@
+/*
+ * Invoice data shape, defaults and sums.
+ * Shared by the browser form, the on screen preview and the PDF route, so the
+ * numbers on screen and in the PDF are always worked out the same way.
+ * Nothing here is secret: bank details are never hardcoded, they live in the
+ * private settings store and are only sent to signed in users.
+ */
+
+export type Currency = { code: string; symbol: string; label: string };
+
+export const CURRENCIES: readonly Currency[] = [
+  { code: "NGN", symbol: "₦", label: "Nigerian naira (₦)" },
+  { code: "USD", symbol: "$", label: "US dollar ($)" },
+  { code: "GBP", symbol: "£", label: "British pound (£)" },
+  { code: "EUR", symbol: "€", label: "Euro (€)" },
+  { code: "CAD", symbol: "CA$", label: "Canadian dollar (CA$)" },
+  { code: "GHS", symbol: "₵", label: "Ghanaian cedi (₵)" },
+  { code: "ZAR", symbol: "R", label: "South African rand (R)" },
+  { code: "KES", symbol: "KSh", label: "Kenyan shilling (KSh)" },
+  { code: "XOF", symbol: "CFA", label: "West African CFA franc (CFA)" },
+  { code: "AED", symbol: "AED", label: "UAE dirham (AED)" },
+  { code: "CNY", symbol: "¥", label: "Chinese yuan (¥)" },
+  { code: "INR", symbol: "₹", label: "Indian rupee (₹)" },
+] as const;
+
+export const DEFAULT_CURRENCY = "NGN";
+
+export function currencyFor(code: string): Currency {
+  return CURRENCIES.find((c) => c.code === code) ?? CURRENCIES[0];
+}
+
+export type InvoiceItem = {
+  id: string;
+  description: string;
+  /** Optional. Left blank, the row amount is simply the price. */
+  quantity: string;
+  price: string;
+  /** Optional manual amount. Blank means work it out from quantity and price. */
+  amount: string;
+};
+
+export type BusinessDetails = {
+  name: string;
+  rc: string;
+  phone: string;
+  email: string;
+  /** One address line per row, as on the template. */
+  address: string;
+  tagline: string;
+};
+
+export type PaymentDetails = {
+  heading: string;
+  intro: string;
+  accountNo: string;
+  accountName: string;
+  bank: string;
+  thanks: string;
+};
+
+export type InvoiceData = {
+  title: string;
+  business: BusinessDetails;
+  to: string;
+  invoiceNo: string;
+  /** ISO date (yyyy-mm-dd) from the date picker, or free text. */
+  date: string;
+  currency: string;
+  items: InvoiceItem[];
+  /** Manual overrides. Blank means worked out for you. */
+  subtotal: string;
+  total: string;
+  amountDue: string;
+  payment: PaymentDetails;
+  noteTitle: string;
+  note: string;
+};
+
+/** Saved defaults for the parts of the invoice that rarely change. */
+export type InvoiceDefaults = {
+  title: string;
+  business: BusinessDetails;
+  payment: PaymentDetails;
+  noteTitle: string;
+  note: string;
+  currency: string;
+};
+
+/*
+ * Wording copied exactly from the MA Automobile invoice template, typos
+ * included, so the output matches the paper version. Each line can be edited
+ * on the invoice page and saved as the new default.
+ */
+export const TEMPLATE_DEFAULTS: InvoiceDefaults = {
+  title: "Invoice",
+  business: {
+    name: "MUSLIM ALEEM AUTOMOMBILE LTD.",
+    rc: "RC: 7394953",
+    phone: "+2348030962484",
+    email: "muslimaleemautomobile@gmail.com",
+    address: "No. 6, Kez Udezue Street\nMabushi, After Artisian Palace,\nAbuja, FCT, 90110.\nNG.",
+    tagline: "....Unparalleled customer satisfaction guaranteed & worry-free drive",
+  },
+  payment: {
+    heading: "PAYMENT INSTRUCTION:",
+    intro: "please make all payment to:",
+    // Never stored in the code. Typed once on the invoice page and saved privately.
+    accountNo: "",
+    accountName: "MUSLIM ABDULALEEM",
+    bank: "GT-BANK",
+    thanks: "Thank you for your business.",
+  },
+  noteTitle: "Note:",
+  note:
+    "The above is an invoice based on our inspection and does not cover any additional parts or labour which may be required after the work has been started. Ocassionally, worn or damaged parts are discovered which may not be evident on the first inspection. Because of this , the above prices are not guaranteed. Quotations on parts and labour are current and subject to changes. Customer will be required to pay upto 80% of the total amount before commencementof approved job order.\nFull payment is due upon completion of approved job order.",
+  currency: DEFAULT_CURRENCY,
+};
+
+/** Rows the template shows on the first page, filled or empty. */
+export const TEMPLATE_ROWS = 18;
+
+/** Limits that keep one invoice a sensible size. */
+export const LIMITS = {
+  items: 200,
+  short: 120,
+  line: 400,
+  block: 4000,
+} as const;
+
+let idCounter = 0;
+export function newItemId(): string {
+  idCounter += 1;
+  return `r${Date.now().toString(36)}${idCounter.toString(36)}`;
+}
+
+export function emptyItem(): InvoiceItem {
+  return { id: newItemId(), description: "", quantity: "", price: "", amount: "" };
+}
+
+/**
+ * Reads a typed money or quantity value. Accepts "230,000", "₦230000",
+ * "230k", "1.5m", "N 25,000". Returns null for blank or unreadable text.
+ */
+export function parseNumber(raw: string): number | null {
+  if (typeof raw !== "string") return null;
+  let text = raw.trim().toLowerCase();
+  if (!text) return null;
+  text = text.replace(/^(ngn|usd|gbp|eur|n|₦|\$|£|€|₵|¥|₹)\s*/u, "");
+  text = text.replace(/[,\s_]/g, "").replace(/(naira|ngn)$/u, "");
+  let multiplier = 1;
+  if (/k$/.test(text)) {
+    multiplier = 1_000;
+    text = text.slice(0, -1);
+  } else if (/m$/.test(text)) {
+    multiplier = 1_000_000;
+    text = text.slice(0, -1);
+  }
+  if (!/^-?\d*\.?\d+$/.test(text)) return null;
+  const value = Number(text) * multiplier;
+  return Number.isFinite(value) ? Math.round(value * 100) / 100 : null;
+}
+
+export function itemAmount(item: InvoiceItem): number | null {
+  const manual = parseNumber(item.amount);
+  if (manual !== null) return manual;
+  const price = parseNumber(item.price);
+  if (price === null) return null;
+  const qty = parseNumber(item.quantity);
+  return qty === null ? price : Math.round(qty * price * 100) / 100;
+}
+
+export type InvoiceTotals = {
+  subtotal: number;
+  total: number;
+  amountDue: number;
+  subtotalIsManual: boolean;
+  totalIsManual: boolean;
+  amountDueIsManual: boolean;
+};
+
+export function computeTotals(data: Pick<InvoiceData, "items" | "subtotal" | "total" | "amountDue">): InvoiceTotals {
+  const autoSubtotal = data.items.reduce((sum, item) => sum + (itemAmount(item) ?? 0), 0);
+  const manualSubtotal = parseNumber(data.subtotal);
+  const subtotal = manualSubtotal ?? Math.round(autoSubtotal * 100) / 100;
+  const manualTotal = parseNumber(data.total);
+  const total = manualTotal ?? subtotal;
+  const manualDue = parseNumber(data.amountDue);
+  const amountDue = manualDue ?? total;
+  return {
+    subtotal,
+    total,
+    amountDue,
+    subtotalIsManual: manualSubtotal !== null,
+    totalIsManual: manualTotal !== null,
+    amountDueIsManual: manualDue !== null,
+  };
+}
+
+export function formatMoney(value: number | null, currencyCode: string): string {
+  if (value === null) return "";
+  const { symbol } = currencyFor(currencyCode);
+  const text = new Intl.NumberFormat("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(
+    Math.abs(value),
+  );
+  const spaced = /^[A-Z]/.test(symbol) ? `${symbol} ` : symbol;
+  return `${value < 0 ? "-" : ""}${spaced}${text}`;
+}
+
+/** Shows a typed price with the currency, or the raw text if it is not a number. */
+export function formatPriceCell(raw: string, currencyCode: string): string {
+  const value = parseNumber(raw);
+  return value === null ? raw.trim() : formatMoney(value, currencyCode);
+}
+
+export function formatQuantity(raw: string): string {
+  return raw.trim();
+}
+
+/** "2026-12-21" becomes "21/12/2026". Any other text is shown as typed. */
+export function formatDate(raw: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : raw.trim();
+}
+
+export function todayIso(): string {
+  // Lagos time, so the date is right for the workshop wherever the server runs.
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Lagos",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+  return parts;
+}
+
+/* ---------- Cleaning untrusted input (used by the server) ---------- */
+
+const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
+
+function cleanText(value: unknown, max: number, multiline = false): string {
+  if (typeof value !== "string") return "";
+  let text = value.replace(CONTROL_CHARS, "");
+  if (!multiline) text = text.replace(/[\r\n]+/g, " ");
+  else text = text.replace(/\r\n?/g, "\n");
+  return text.slice(0, max);
+}
+
+function obj(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+export function sanitizeBusiness(value: unknown): BusinessDetails {
+  const b = obj(value);
+  return {
+    name: cleanText(b.name, LIMITS.line),
+    rc: cleanText(b.rc, LIMITS.short),
+    phone: cleanText(b.phone, LIMITS.short),
+    email: cleanText(b.email, LIMITS.short),
+    address: cleanText(b.address, LIMITS.line * 2, true),
+    tagline: cleanText(b.tagline, LIMITS.line),
+  };
+}
+
+export function sanitizePayment(value: unknown): PaymentDetails {
+  const p = obj(value);
+  return {
+    heading: cleanText(p.heading, LIMITS.short),
+    intro: cleanText(p.intro, LIMITS.line),
+    accountNo: cleanText(p.accountNo, LIMITS.short),
+    accountName: cleanText(p.accountName, LIMITS.short),
+    bank: cleanText(p.bank, LIMITS.short),
+    thanks: cleanText(p.thanks, LIMITS.line),
+  };
+}
+
+export function sanitizeCurrency(value: unknown): string {
+  return typeof value === "string" && CURRENCIES.some((c) => c.code === value) ? value : DEFAULT_CURRENCY;
+}
+
+export function sanitizeInvoice(value: unknown): InvoiceData {
+  const d = obj(value);
+  const rawItems = Array.isArray(d.items) ? d.items.slice(0, LIMITS.items) : [];
+  const items: InvoiceItem[] = rawItems.map((raw, index) => {
+    const i = obj(raw);
+    return {
+      id: `r${index}`,
+      description: cleanText(i.description, LIMITS.line, true),
+      quantity: cleanText(i.quantity, 30),
+      price: cleanText(i.price, 40),
+      amount: cleanText(i.amount, 40),
+    };
+  });
+  return {
+    title: cleanText(d.title, 40),
+    business: sanitizeBusiness(d.business),
+    to: cleanText(d.to, LIMITS.line * 2, true),
+    invoiceNo: cleanText(d.invoiceNo, 60),
+    date: cleanText(d.date, 60),
+    currency: sanitizeCurrency(d.currency),
+    items,
+    subtotal: cleanText(d.subtotal, 40),
+    total: cleanText(d.total, 40),
+    amountDue: cleanText(d.amountDue, 40),
+    payment: sanitizePayment(d.payment),
+    noteTitle: cleanText(d.noteTitle, 60),
+    note: cleanText(d.note, LIMITS.block, true),
+  };
+}
+
+export function sanitizeDefaults(value: unknown): InvoiceDefaults {
+  const d = obj(value);
+  return {
+    title: cleanText(d.title, 40) || TEMPLATE_DEFAULTS.title,
+    business: sanitizeBusiness(d.business),
+    payment: sanitizePayment(d.payment),
+    noteTitle: cleanText(d.noteTitle, 60),
+    note: cleanText(d.note, LIMITS.block, true),
+    currency: sanitizeCurrency(d.currency),
+  };
+}
+
+/** Safe file name for the download, from the invoice number. */
+export function pdfFileName(invoiceNo: string): string {
+  const safe = invoiceNo.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+  return `Invoice${safe ? `-${safe}` : ""}.pdf`;
+}
+
+/* ---------- Reading a pasted message without AI ---------- */
+
+/**
+ * Turns a pasted list such as
+ *   • Back shocks 230,000
+ *   • Labour 30,000
+ *   • 2 x Oil filter @ 10,000
+ * into invoice rows. Lines with no price at the end are kept with an empty price.
+ */
+export function parsePastedItems(text: string): InvoiceItem[] {
+  const rows: InvoiceItem[] = [];
+  const lines = text.replace(/\r\n?/g, "\n").split("\n").slice(0, LIMITS.items * 2);
+  for (const rawLine of lines) {
+    let line = rawLine.replace(CONTROL_CHARS, "").trim();
+    if (!line) continue;
+    // Drop bullets and list numbers: "•", "-", "*", "1.", "2)".
+    line = line.replace(/^(?:[•●▪◦‣\-–—*·>]+|\d{1,3}[.)])\s*/u, "").trim();
+    if (!line) continue;
+    if (/^(sub\s*total|total|grand\s*total|amount\s*due|balance)\b/i.test(line)) continue;
+
+    const price = /(?:[=:@\-–—]\s*)?(?:₦|N|NGN|\$|£|€)?\s*(\d[\d,]*(?:\.\d+)?\s*[kKmM]?)\s*(?:naira|ngn)?\s*$/u.exec(line);
+    let description = line;
+    let priceText = "";
+    if (price && price.index > 0) {
+      priceText = price[1].replace(/\s+/g, "");
+      description = line.slice(0, price.index).trim();
+    }
+
+    let quantity = "";
+    const lead = /^(\d+(?:\.\d+)?)\s*(?:x|×|pcs?|pieces?|units?)\s+(.+)$/iu.exec(description);
+    const trail = /^(.+?)\s*(?:x|×)\s*(\d+(?:\.\d+)?)$/iu.exec(description);
+    if (lead) {
+      quantity = lead[1];
+      description = lead[2];
+    } else if (trail) {
+      description = trail[1];
+      quantity = trail[2];
+    }
+    description = description.replace(/[\s:=@\-–—]+$/u, "").trim();
+    if (!description && !priceText) continue;
+
+    rows.push({
+      id: newItemId(),
+      description: description.slice(0, LIMITS.line),
+      quantity,
+      price: priceText ? String(parseNumber(priceText) ?? priceText) : "",
+      amount: "",
+    });
+    if (rows.length >= LIMITS.items) break;
+  }
+  return rows;
+}
+
+/* ---------- Page layout (shared by the PDF and the on screen preview) ---------- */
+
+/** All sizes are in PDF points (1/72 inch) on an A4 page, measured from the template. */
+export const G = {
+  pageW: 595.28,
+  pageH: 841.89,
+  logo: { left: 21, top: 39, width: 243.6, height: 65.7 },
+  tagline: { left: 27.4, top: 116.5, size: 7.6 },
+  title: { right: 43, top: 17, size: 30 },
+  company: { right: 30.8, top: 55.5, line: 11.55, size: 8.6 },
+  rule: { left: 22.4, right: 18, top: 160.8, height: 2 },
+  label: { size: 8.6 },
+  to: { left: 49.8, top: 176.5, valueLeft: 70, valueWidth: 300, line: 11 },
+  meta: { left: 409.5, valueLeft: 470, top1: 176.5, top2: 199.3 },
+  table: { left: 16.9, width: 549.7, top: 230.9, headerH: 22.8, row: 20, extraLine: 10.5 },
+  cols: { item: [16.9, 287.1], qty: [287.1, 371.5], price: [371.5, 472.9], amount: [472.9, 566.6] },
+  itemPad: 20,
+  continuationTop: 36,
+  rowsLimitWithFooter: 614,
+  rowsLimitNoFooter: 806,
+  footerHeight: 228,
+  colors: {
+    green: "#00e600",
+    header: "#4c4c4c",
+    stripe: "#f2f2f2",
+    red: "#ee1d23",
+    totalGreen: "#1fcf1f",
+    dueBox: "#e5e5e5",
+    link: "#1f3ff5",
+    ink: "#111111",
+  },
+} as const;
+
+/** Rough line count for an item description, so long text gets a taller row. */
+export function descriptionLines(text: string): number {
+  const perLine = 50;
+  let lines = 0;
+  for (const part of (text || " ").split("\n")) {
+    lines += Math.max(1, Math.ceil(part.length / perLine));
+  }
+  return Math.min(lines, 6);
+}
+
+export function rowHeight(item: InvoiceItem | null): number {
+  if (!item) return G.table.row;
+  return G.table.row + (descriptionLines(item.description) - 1) * G.table.extraLine;
+}
+
+export type PageRow = { item: InvoiceItem | null; top: number; height: number; stripe: boolean };
+export type PagePlan = { index: number; first: boolean; last: boolean; tableTop: number; rows: PageRow[]; rowsEnd: number };
+
+/**
+ * Splits the items into A4 pages. Up to about 18 short items fit on one page,
+ * laid out exactly like the template. Longer lists carry on to more pages with
+ * the table header repeated, and the totals, payment details and note always
+ * sit at the bottom of the last page.
+ */
+export function planPages(items: InvoiceItem[]): PagePlan[] {
+  const pages: PagePlan[] = [];
+  let i = 0;
+  let stripeIndex = 0;
+  for (let p = 0; p < 50; p += 1) {
+    const first = p === 0;
+    const tableTop = first ? G.table.top : G.continuationTop;
+    const rowsTop = tableTop + G.table.headerH;
+    // Do the remaining items fit above the footer on this page?
+    let need = 0;
+    for (let j = i; j < items.length; j += 1) need += rowHeight(items[j]);
+    const fitsWithFooter = rowsTop + need <= G.rowsLimitWithFooter + 0.01;
+    const rows: PageRow[] = [];
+    let y = rowsTop;
+    if (fitsWithFooter) {
+      for (; i < items.length; i += 1) {
+        const h = rowHeight(items[i]);
+        rows.push({ item: items[i], top: y, height: h, stripe: stripeIndex++ % 2 === 1 });
+        y += h;
+      }
+      // Empty striped rows down to the footer, like the paper template.
+      while (y + G.table.row <= G.rowsLimitWithFooter + 0.01) {
+        rows.push({ item: null, top: y, height: G.table.row, stripe: stripeIndex++ % 2 === 1 });
+        y += G.table.row;
+      }
+      pages.push({ index: p, first, last: true, tableTop, rows, rowsEnd: G.rowsLimitWithFooter });
+      break;
+    }
+    // Fill this page, keeping at least one item back for the last page.
+    while (i < items.length - 1) {
+      const h = rowHeight(items[i]);
+      if (y + h > G.rowsLimitNoFooter && rows.length > 0) break;
+      rows.push({ item: items[i], top: y, height: h, stripe: stripeIndex++ % 2 === 1 });
+      y += h;
+      i += 1;
+    }
+    pages.push({ index: p, first, last: false, tableTop, rows, rowsEnd: y });
+  }
+  return pages;
+}

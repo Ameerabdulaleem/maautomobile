@@ -28,8 +28,21 @@ const securityHeaders = [
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
 ];
 
+// The private invoice desk: never indexed, never cached, never framed.
+const invoiceHeaders = [
+  ...securityHeaders,
+  { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
+  { key: "Cache-Control", value: "private, no-store, max-age=0" },
+];
+
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // PDF and image makers run on the server as plain Node packages.
+  serverExternalPackages: ["@react-pdf/renderer", "pdfjs-dist", "@napi-rs/canvas"],
+  // Fonts and logo the PDF reads from disk.
+  outputFileTracingIncludes: {
+    "/invoice/export": ["./src/invoice-assets/**/*"],
+  },
   turbopack: {
     rules: {
       "*.css": {
@@ -39,7 +52,11 @@ const nextConfig: NextConfig = {
     },
   },
   async headers() {
-    return [{ source: "/(.*)", headers: securityHeaders }];
+    return [
+      { source: "/(.*)", headers: securityHeaders },
+      { source: "/invoice", headers: invoiceHeaders },
+      { source: "/invoice/:path*", headers: invoiceHeaders },
+    ];
   },
 };
 

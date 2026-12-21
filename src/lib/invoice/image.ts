@@ -1,0 +1,58 @@
+import "server-only";
+import { type Canvas, createCanvas } from "@napi-rs/canvas";
+
+/*
+ * Turns the invoice PDF into a sharp picture. Pages are drawn at 4x
+ * (about 290 dots per inch) and stacked into one tall image, which is easy
+ * to send on WhatsApp or by email.
+ */
+
+const SCALE = 4;
+const GAP = 24;
+
+export async function pdfToImage(pdf: Buffer, format: "png" | "jpeg"): Promise<Buffer> {
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  // Fonts are drawn as shapes (no system fonts), so the picture matches the PDF exactly.
+  const task = pdfjs.getDocument({
+    data: new Uint8Array(pdf),
+    useSystemFonts: false,
+    disableFontFace: true,
+    verbosity: 0,
+  });
+  const doc = await task.promise;
+  try {
+    const rendered: { canvas: Canvas; width: number; height: number }[] = [];
+    for (let n = 1; n <= doc.numPages; n += 1) {
+      const page = await doc.getPage(n);
+      const viewport = page.getViewport({ scale: SCALE });
+      const width = Math.ceil(viewport.width);
+      const height = Math.ceil(viewport.height);
+      const canvas: Canvas = createCanvas(width, height);
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, width, height);
+      await page.render({
+        canvas: canvas as unknown as HTMLCanvasElement & never,
+        canvasContext: ctx as unknown as CanvasRenderingContext2D,
+        viewport,
+        background: "#ffffff",
+      }).promise;
+      rendered.push({ canvas, width, height });
+      page.cleanup();
+    }
+    const width = Math.max(...rendered.map((r) => r.width));
+    const height = rendered.reduce((sum, r) => sum + r.height, 0) + GAP * (rendered.length - 1);
+    const out = createCanvas(width, height);
+    const ctx = out.getContext("2d");
+    ctx.fillStyle = rendered.length > 1 ? "#d9d9d9" : "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+    let y = 0;
+    for (const r of rendered) {
+      ctx.drawImage(r.canvas, 0, y);
+      y += r.height + GAP;
+    }
+    return format === "png" ? out.encode("png") : out.encode("jpeg", 92);
+  } finally {
+    await task.destroy();
+  }
+}

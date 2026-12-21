@@ -87,3 +87,25 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Private invoice desk: printed pages are exact A4 sheets. */
+.invoice-print {
+  display: none;
+}
+@media print {
+  @page {
+    size: A4;
+    margin: 0;
+  }
+  .invoice-print {
+    display: block;
+  }
+  .invoice-print .invoice-page {
+    break-after: page;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .invoice-print .invoice-page:last-child {
+    break-after: auto;
+  }
+}
