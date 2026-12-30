@@ -174,6 +174,8 @@ export const TEMPLATE_DEFAULTS: InvoiceDefaults = {
 
 /** Rows the template shows on the first page, filled or empty. */
 export const TEMPLATE_ROWS = 18;
+/** Empty lines left after the last item on the standard invoice. */
+export const EXTRA_EMPTY_ROWS = 2;
 
 /** Limits that keep one invoice a sensible size. */
 export const LIMITS = {
@@ -263,6 +265,19 @@ export function formatMoney(value: number | null, currencyCode: string): string 
 }
 
 /** Money as on the simple list: "₦ 300,000", with kobo or cents only when there are some. */
+/**
+ * Subtotal, Total and Amount due on the standard invoice: whole amounts show
+ * no ".00", and an amount with kobo or cents keeps both decimals.
+ */
+export function formatTotal(value: number | null, currencyCode: string): string {
+  if (value === null) return "";
+  const { symbol } = currencyFor(currencyCode);
+  const whole = Number.isInteger(value);
+  const text = new Intl.NumberFormat("en-NG", { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2 }).format(Math.abs(value));
+  const spaced = /^[A-Z]/.test(symbol) ? `${symbol} ` : symbol;
+  return `${value < 0 ? "-" : ""}${spaced}${text}`;
+}
+
 export function formatMoneyPlain(value: number | null, currencyCode: string): string {
   if (value === null) return "";
   const { symbol } = currencyFor(currencyCode);
@@ -278,6 +293,14 @@ export function formatMoneyPlain(value: number | null, currencyCode: string): st
 export function formatPriceCell(raw: string, currencyCode: string): string {
   const value = parseNumber(raw);
   return value === null ? raw.trim() : formatMoney(value, currencyCode);
+}
+
+/**
+ * The Price column on the standard invoice. It shows the unit price only when
+ * the item has a quantity; otherwise the figure appears once, under Amount.
+ */
+export function priceCellFor(item: InvoiceItem, currencyCode: string): string {
+  return item.quantity.trim() ? formatPriceCell(item.price, currencyCode) : "";
 }
 
 export function formatQuantity(raw: string): string {
@@ -622,13 +645,14 @@ export function planPages(
         pages.push({ index: p, first, last: true, tableTop, rows, rowsEnd: y });
         break;
       }
-      // Empty striped rows down to the footer, like the paper template.
+      // A couple of empty striped lines after the items, like the paper template,
+      // then the totals and note straight after, so a short list makes a short invoice.
       const filler = rh(null);
-      while (y + filler <= G.rowsLimitWithFooter + 0.01) {
+      for (let n = 0; n < EXTRA_EMPTY_ROWS && y + filler <= G.rowsLimitWithFooter + 0.01; n += 1) {
         rows.push({ item: null, top: y, height: filler, stripe: stripeIndex++ % 2 === 1 });
         y += filler;
       }
-      pages.push({ index: p, first, last: true, tableTop, rows, rowsEnd: G.rowsLimitWithFooter });
+      pages.push({ index: p, first, last: true, tableTop, rows, rowsEnd: y });
       break;
     }
     // Fill this page, keeping a few items back so the last page never holds the total alone.

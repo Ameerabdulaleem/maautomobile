@@ -11,7 +11,28 @@ import { type Canvas, createCanvas } from "@napi-rs/canvas";
 const SCALE = 4;
 const GAP = 24;
 
-export async function pdfToImage(pdf: Buffer, format: "png" | "jpeg"): Promise<Buffer> {
+/** Rows of blank paper kept under the last line of a trimmed picture (about 0.3 inch). */
+const TRIM_MARGIN = 22 * SCALE;
+
+/** The lowest row on the canvas that holds anything darker than near white. */
+function lastInkRow(canvas: Canvas, width: number, height: number): number {
+  const ctx = canvas.getContext("2d");
+  const { data } = ctx.getImageData(0, 0, width, height);
+  for (let y = height - 1; y >= 0; y -= 1) {
+    const row = y * width * 4;
+    for (let x = 0; x < width; x += 2) {
+      const o = row + x * 4;
+      if (data[o] < 235 || data[o + 1] < 235 || data[o + 2] < 235) return y;
+    }
+  }
+  return height - 1;
+}
+
+/**
+ * Options: trimBottom cuts the empty paper under the last page's content, so a
+ * short standard invoice makes a short picture. The PDF itself stays A4.
+ */
+export async function pdfToImage(pdf: Buffer, format: "png" | "jpeg", options: { trimBottom?: boolean } = {}): Promise<Buffer> {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   // Load the pdf.js worker code in this process. Importing it here also makes sure
   // the hosting bundle includes the file, which it otherwise leaves out.
@@ -47,6 +68,10 @@ export async function pdfToImage(pdf: Buffer, format: "png" | "jpeg"): Promise<B
       rendered.push({ canvas, width, height });
       page.cleanup();
     }
+    if (options.trimBottom) {
+      const last = rendered[rendered.length - 1];
+      last.height = Math.min(last.height, lastInkRow(last.canvas, last.width, last.height) + 1 + TRIM_MARGIN);
+    }
     const width = Math.max(...rendered.map((r) => r.width));
     const height = rendered.reduce((sum, r) => sum + r.height, 0) + GAP * (rendered.length - 1);
     const out = createCanvas(width, height);
@@ -55,7 +80,7 @@ export async function pdfToImage(pdf: Buffer, format: "png" | "jpeg"): Promise<B
     ctx.fillRect(0, 0, width, height);
     let y = 0;
     for (const r of rendered) {
-      ctx.drawImage(r.canvas, 0, y);
+      ctx.drawImage(r.canvas, 0, 0, r.width, r.height, 0, y, r.width, r.height);
       y += r.height + GAP;
     }
     return format === "png" ? out.encode("png") : out.encode("jpeg", 92);

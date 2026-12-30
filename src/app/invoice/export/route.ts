@@ -37,7 +37,7 @@ export async function POST(request: Request) {
 
   try {
     const pdf = await renderInvoicePdf(data);
-    const file = format === "pdf" ? pdf : await pdfToImage(pdf, format);
+    const file = format === "pdf" ? pdf : await pdfToImage(pdf, format, { trimBottom: data.style === "standard" });
     // Remember the number so the next invoice is offered the one after it.
     await recordInvoiceNo(data.invoiceNo).catch(() => undefined);
     const name = pdfFileName(data.invoiceNo).replace(/\.pdf$/, format === "pdf" ? ".pdf" : format === "png" ? ".png" : ".jpg");

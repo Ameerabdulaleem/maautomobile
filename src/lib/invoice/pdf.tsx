@@ -7,8 +7,9 @@ import {
   currencyFor,
   formatDate,
   formatMoney,
+  formatTotal,
   formatMoneyPlain,
-  formatPriceCell,
+  priceCellFor,
   formatQuantity,
   baseRow,
   G,
@@ -196,13 +197,13 @@ function Footer({ data, top, theme }: { data: InvoiceData; top: number; theme: T
       <Text style={abs({ right: G.pageW - 401.9, top: top + 46, fontFamily: "Montserrat", fontWeight: 600, fontSize: 9 })}>
         Subtotal:
       </Text>
-      <Text style={abs({ ...valueStyle, right: 50.7, top: top + 46, width: 140 })}>{formatMoney(t.subtotal, data.currency)}</Text>
+      <Text style={abs({ ...valueStyle, right: 50.7, top: top + 46, width: 140 })}>{formatTotal(t.subtotal, data.currency)}</Text>
       <Text
         style={abs({ right: G.pageW - 401.9, top: top + 70.5, fontFamily: "Montserrat", fontWeight: 600, fontSize: 9, color: C.totalGreen })}
       >
         Total:
       </Text>
-      <Text style={abs({ ...valueStyle, right: 50.7, top: top + 70.5, width: 140 })}>{formatMoney(t.total, data.currency)}</Text>
+      <Text style={abs({ ...valueStyle, right: 50.7, top: top + 70.5, width: 140 })}>{formatTotal(t.total, data.currency)}</Text>
       <View style={abs({ left: 341.1, top: top + 92.3, width: 206, height: 1.8, backgroundColor: theme.accent })} />
       <View
         style={abs({
@@ -222,7 +223,7 @@ function Footer({ data, top, theme }: { data: InvoiceData; top: number; theme: T
       <Text
         style={abs({ ...valueStyle, right: G.pageW - 546, top: top + 99.5 + (26.2 - DUE_SIZE * 1.2) / 2, width: 160, fontWeight: 700, fontSize: DUE_SIZE, color: theme.total })}
       >
-        {formatMoney(t.amountDue, data.currency)}
+        {formatTotal(t.amountDue, data.currency)}
       </Text>
 
       <Text style={abs({ left: 11.4, top: top + 139.5, fontFamily: "Montserrat", fontWeight: 600, fontSize: 9.2 })}>
@@ -449,7 +450,7 @@ export function InvoiceDocument({ data }: { data: InvoiceData }) {
                       {formatQuantity(row.item.quantity)}
                     </Text>
                     <Text style={abs({ ...cellText, ...colBox(G.cols.price), top: textTop, textAlign: "center" })}>
-                      {formatPriceCell(row.item.price, cur.code)}
+                      {priceCellFor(row.item, cur.code)}
                     </Text>
                     <Text style={abs({ ...cellText, ...colBox(G.cols.amount), top: textTop, textAlign: "center" })}>
                       {formatMoney(amount, cur.code)}

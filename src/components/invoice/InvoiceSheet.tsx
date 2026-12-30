@@ -2,8 +2,9 @@ import {
   computeTotals,
   formatDate,
   formatMoney,
+  formatTotal,
   formatMoneyPlain,
-  formatPriceCell,
+  priceCellFor,
   formatQuantity,
   baseRow,
   G,
@@ -121,9 +122,9 @@ function Footer({ data, top, theme }: { data: InvoiceData; top: number; theme: T
       <div style={abs({ ...payLine, left: pt(21.1), top: pt(top + 124) })}>{pay.thanks}</div>
 
       <div style={abs({ ...lbl, right: pt(G.pageW - 401.9), top: pt(top + 46) })}>Subtotal:</div>
-      <div style={abs({ ...val, right: pt(50.7), top: pt(top + 46) })}>{formatMoney(t.subtotal, data.currency)}</div>
+      <div style={abs({ ...val, right: pt(50.7), top: pt(top + 46) })}>{formatTotal(t.subtotal, data.currency)}</div>
       <div style={abs({ ...lbl, right: pt(G.pageW - 401.9), top: pt(top + 70.5), color: C.totalGreen })}>Total:</div>
-      <div style={abs({ ...val, right: pt(50.7), top: pt(top + 70.5) })}>{formatMoney(t.total, data.currency)}</div>
+      <div style={abs({ ...val, right: pt(50.7), top: pt(top + 70.5) })}>{formatTotal(t.total, data.currency)}</div>
       <div style={abs({ left: pt(341.1), top: pt(top + 92.3), width: pt(206), height: pt(1.8), background: theme.accent })} />
       <div
         style={abs({
@@ -148,7 +149,7 @@ function Footer({ data, top, theme }: { data: InvoiceData; top: number; theme: T
           top: pt(top + 99.5 + (26.2 - DUE_SIZE * 1.2) / 2),
         })}
       >
-        {formatMoney(t.amountDue, data.currency)}
+        {formatTotal(t.amountDue, data.currency)}
       </div>
 
       <div style={abs({ fontFamily: MONT, fontWeight: 600, fontSize: pt(9.2), lineHeight: 1.2, left: pt(11.4), top: pt(top + 139.5) })}>{data.noteTitle}</div>
@@ -407,7 +408,7 @@ export function InvoicePage({ data, page, pageCount }: { data: InvoiceData; page
                   {row.item.description}
                 </div>
                 <div style={abs({ ...cell, ...colBox(G.cols.qty), top: pt(textTop) })}>{formatQuantity(row.item.quantity)}</div>
-                <div style={abs({ ...cell, ...colBox(G.cols.price), top: pt(textTop) })}>{formatPriceCell(row.item.price, data.currency)}</div>
+                <div style={abs({ ...cell, ...colBox(G.cols.price), top: pt(textTop) })}>{priceCellFor(row.item, data.currency)}</div>
                 <div style={abs({ ...cell, ...colBox(G.cols.amount), top: pt(textTop) })}>{formatMoney(itemAmount(row.item), data.currency)}</div>
               </>
             ) : null}
