@@ -6,7 +6,6 @@ import {
   computeTotals,
   currencyFor,
   formatDate,
-  formatMoney,
   formatTotal,
   formatMoneyPlain,
   priceCellFor,
@@ -69,6 +68,8 @@ function logo(): Buffer {
 const C = G.colors;
 /** The Amount due figure, set larger than Subtotal and Total. */
 const DUE_SIZE = 12.5;
+/** Account number, account name and bank lines. */
+const BANK_SIZE = 10.4;
 const abs = (style: Record<string, unknown>) => ({ position: "absolute" as const, ...style });
 
 function lines(text: string): string[] {
@@ -88,7 +89,7 @@ function Header({ data }: { data: InvoiceData }) {
     <>
       {/* eslint-disable-next-line jsx-a11y/alt-text */}
       <Image src={logo()} style={abs({ left: G.logo.left, top: G.logo.top, width: G.logo.width, height: G.logo.height })} />
-      <Text style={abs({ left: G.tagline.left, top: G.tagline.top, fontFamily: "Montserrat", fontSize: G.tagline.size, color: C.ink })}>
+      <Text style={abs({ left: G.tagline.left, top: G.tagline.top, fontFamily: "Montserrat", fontWeight: 600, fontSize: G.tagline.size, color: C.ink })}>
         {b.tagline}
       </Text>
       <Text
@@ -128,24 +129,29 @@ function Header({ data }: { data: InvoiceData }) {
         style={abs({ left: G.rule.left, right: G.rule.right, top: G.rule.top, height: G.rule.height, backgroundColor: C.green })}
       />
       <Text style={abs({ left: G.to.left, top: G.to.top, fontFamily: "Montserrat", fontWeight: 600, fontSize: G.label.size })}>TO:</Text>
-      <View style={abs({ left: G.to.valueLeft, top: G.to.top, width: G.to.valueWidth })}>
+      {/* The customer's name (first line) is big and bold; any other lines stay normal. */}
+      <View style={abs({ left: G.to.valueLeft, top: G.to.top - G.to.nameLift, width: G.to.valueWidth })}>
         {lines(data.to).map((l, i) => (
-          <Text key={i} style={{ fontFamily: "Montserrat", fontWeight: 500, fontSize: G.label.size, lineHeight: 1.25 }}>
+          <Text
+            key={i}
+            style={
+              i === 0
+                ? { fontFamily: "Montserrat", fontWeight: 700, fontSize: G.to.nameSize, lineHeight: 1.2 }
+                : { fontFamily: "Montserrat", fontWeight: 500, fontSize: G.label.size, lineHeight: 1.25 }
+            }
+          >
             {l}
           </Text>
         ))}
       </View>
-      <Text style={abs({ left: G.meta.left, top: G.meta.top1, fontFamily: "Montserrat", fontWeight: 600, fontSize: G.label.size })}>
-        Invoice No:
+      {/* Each value sits just after its own label. */}
+      <Text style={abs({ left: G.meta.left, top: G.meta.top1, fontFamily: "Montserrat", fontSize: G.label.size })}>
+        <Text style={{ fontWeight: 600 }}>Invoice No:</Text>
+        <Text style={{ fontWeight: 500 }}>{`  ${data.invoiceNo}`}</Text>
       </Text>
-      <Text style={abs({ left: G.meta.valueLeft, top: G.meta.top1, fontFamily: "Montserrat", fontWeight: 500, fontSize: G.label.size })}>
-        {data.invoiceNo}
-      </Text>
-      <Text style={abs({ left: G.meta.left, top: G.meta.top2, fontFamily: "Montserrat", fontWeight: 600, fontSize: G.label.size })}>
-        Date:
-      </Text>
-      <Text style={abs({ left: G.meta.valueLeft, top: G.meta.top2, fontFamily: "Montserrat", fontWeight: 500, fontSize: G.label.size })}>
-        {formatDate(data.date)}
+      <Text style={abs({ left: G.meta.left, top: G.meta.top2, fontFamily: "Montserrat", fontSize: G.label.size })}>
+        <Text style={{ fontWeight: 600 }}>Date:</Text>
+        <Text style={{ fontWeight: 500 }}>{`  ${formatDate(data.date)}`}</Text>
       </Text>
     </>
   );
@@ -164,7 +170,7 @@ function TableHeader({ top, accent }: { top: number; accent: string }) {
       <Text style={abs({ ...cell, left: G.cols.item[0] + G.itemPad, top: y })}>Item</Text>
       <Text style={abs({ ...cell, ...colBox(G.cols.qty), top: y, textAlign: "center" })}>Quantity</Text>
       <Text style={abs({ ...cell, ...colBox(G.cols.price), top: y, textAlign: "center" })}>Price</Text>
-      <Text style={abs({ ...cell, ...colBox(G.cols.amount), top: y, textAlign: "center" })}>Amount</Text>
+      <Text style={abs({ ...cell, left: G.amountLeft, top: y })}>Amount</Text>
     </>
   );
 }
@@ -179,7 +185,9 @@ function Footer({ data, top, theme }: { data: InvoiceData; top: number; theme: T
     pay.accountName ? `ACCT NAME : ${pay.accountName}` : "",
     pay.bank ? `BANK : ${pay.bank}` : "",
   ];
-  const valueStyle = { fontFamily: "Montserrat", fontWeight: 600, fontSize: 9, textAlign: "right" as const };
+  // Account number, account name and bank stand out: bolder and a little bigger.
+  const bankLine = { ...payLine, fontWeight: 700, fontSize: BANK_SIZE, letterSpacing: 0.2 };
+  const valueStyle = { fontFamily: "Montserrat", fontWeight: 600, fontSize: 9 };
   return (
     <>
       <Text style={abs({ left: 21.1, top: top + 38.5, fontFamily: "Oswald", fontWeight: 700, fontSize: 15.5, color: C.red })}>
@@ -187,7 +195,7 @@ function Footer({ data, top, theme }: { data: InvoiceData; top: number; theme: T
       </Text>
       {payLines.map((l, i) =>
         l ? (
-          <Text key={i} style={abs({ ...payLine, left: 21.1, top: top + 59 + i * 13.3 })}>
+          <Text key={i} style={abs({ ...(i === 0 ? payLine : bankLine), left: 21.1, top: top + 58 + i * 14.6, width: 310 })}>
             {l}
           </Text>
         ) : null,
@@ -197,13 +205,13 @@ function Footer({ data, top, theme }: { data: InvoiceData; top: number; theme: T
       <Text style={abs({ right: G.pageW - 401.9, top: top + 46, fontFamily: "Montserrat", fontWeight: 600, fontSize: 9 })}>
         Subtotal:
       </Text>
-      <Text style={abs({ ...valueStyle, right: 50.7, top: top + 46, width: 140 })}>{formatTotal(t.subtotal, data.currency)}</Text>
+      <Text style={abs({ ...valueStyle, left: G.totalsLeft, top: top + 46 })}>{formatTotal(t.subtotal, data.currency)}</Text>
       <Text
         style={abs({ right: G.pageW - 401.9, top: top + 70.5, fontFamily: "Montserrat", fontWeight: 600, fontSize: 9, color: C.totalGreen })}
       >
         Total:
       </Text>
-      <Text style={abs({ ...valueStyle, right: 50.7, top: top + 70.5, width: 140 })}>{formatTotal(t.total, data.currency)}</Text>
+      <Text style={abs({ ...valueStyle, left: G.totalsLeft, top: top + 70.5 })}>{formatTotal(t.total, data.currency)}</Text>
       <View style={abs({ left: 341.1, top: top + 92.3, width: 206, height: 1.8, backgroundColor: theme.accent })} />
       <View
         style={abs({
@@ -221,7 +229,7 @@ function Footer({ data, top, theme }: { data: InvoiceData; top: number; theme: T
         Amount due:
       </Text>
       <Text
-        style={abs({ ...valueStyle, right: G.pageW - 546, top: top + 99.5 + (26.2 - DUE_SIZE * 1.2) / 2, width: 160, fontWeight: 700, fontSize: DUE_SIZE, color: theme.total })}
+        style={abs({ ...valueStyle, left: G.totalsLeft, top: top + 99.5 + (26.2 - DUE_SIZE * 1.2) / 2, fontWeight: 700, fontSize: DUE_SIZE, color: theme.total })}
       >
         {formatTotal(t.amountDue, data.currency)}
       </Text>
@@ -452,8 +460,8 @@ export function InvoiceDocument({ data }: { data: InvoiceData }) {
                     <Text style={abs({ ...cellText, ...colBox(G.cols.price), top: textTop, textAlign: "center" })}>
                       {priceCellFor(row.item, cur.code)}
                     </Text>
-                    <Text style={abs({ ...cellText, ...colBox(G.cols.amount), top: textTop, textAlign: "center" })}>
-                      {formatMoney(amount, cur.code)}
+                    <Text style={abs({ ...cellText, left: G.amountLeft, top: textTop })}>
+                      {formatTotal(amount, cur.code)}
                     </Text>
                   </>
                 ) : null}

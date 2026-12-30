@@ -1,7 +1,6 @@
 import {
   computeTotals,
   formatDate,
-  formatMoney,
   formatTotal,
   formatMoneyPlain,
   priceCellFor,
@@ -30,6 +29,8 @@ const MONT = "var(--font-inv), Montserrat, sans-serif";
 const HELV = "Helvetica, Arial, 'Liberation Sans', sans-serif";
 /** The Amount due figure, set larger than Subtotal and Total (same as the PDF). */
 const DUE_SIZE = 12.5;
+/** Account number, account name and bank lines (same as the PDF). */
+const BANK_SIZE = 10.4;
 
 type Style = React.CSSProperties;
 const abs = (s: Style): Style => ({ position: "absolute", whiteSpace: "pre", ...s });
@@ -51,7 +52,7 @@ function Header({ data }: { data: InvoiceData }) {
         alt=""
         style={abs({ left: pt(G.logo.left), top: pt(G.logo.top), width: pt(G.logo.width), height: pt(G.logo.height) })}
       />
-      <div style={abs({ left: pt(G.tagline.left), top: pt(G.tagline.top), fontFamily: MONT, fontSize: pt(G.tagline.size), lineHeight: 1.2 })}>
+      <div style={abs({ left: pt(G.tagline.left), top: pt(G.tagline.top), fontFamily: MONT, fontWeight: 600, fontSize: pt(G.tagline.size), lineHeight: 1.2 })}>
         {b.tagline}
       </div>
       <div style={abs({ right: pt(G.title.right), top: pt(G.title.top), fontFamily: HELV, fontSize: pt(G.title.size), lineHeight: 1.2 })}>
@@ -79,11 +80,28 @@ function Header({ data }: { data: InvoiceData }) {
       </div>
       <div style={abs({ left: pt(G.rule.left), right: pt(G.rule.right), top: pt(G.rule.top), height: pt(G.rule.height), background: C.green })} />
       <div style={abs({ ...label, left: pt(G.to.left), top: pt(G.to.top) })}>TO:</div>
-      <div style={abs({ ...value, left: pt(G.to.valueLeft), top: pt(G.to.top), width: pt(G.to.valueWidth), lineHeight: 1.25 })}>{data.to}</div>
-      <div style={abs({ ...label, left: pt(G.meta.left), top: pt(G.meta.top1) })}>Invoice No:</div>
-      <div style={abs({ ...value, left: pt(G.meta.valueLeft), top: pt(G.meta.top1) })}>{data.invoiceNo}</div>
-      <div style={abs({ ...label, left: pt(G.meta.left), top: pt(G.meta.top2) })}>Date:</div>
-      <div style={abs({ ...value, left: pt(G.meta.valueLeft), top: pt(G.meta.top2) })}>{formatDate(data.date)}</div>
+      <div style={abs({ left: pt(G.to.valueLeft), top: pt(G.to.top - G.to.nameLift), width: pt(G.to.valueWidth), whiteSpace: "normal" })}>
+        {data.to.split("\n").map((l, i) => (
+          <div
+            key={i}
+            style={
+              i === 0
+                ? { fontFamily: MONT, fontWeight: 700, fontSize: pt(G.to.nameSize), lineHeight: 1.2, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }
+                : { ...value, lineHeight: 1.25, whiteSpace: "pre-wrap" }
+            }
+          >
+            {l}
+          </div>
+        ))}
+      </div>
+      <div style={abs({ ...value, left: pt(G.meta.left), top: pt(G.meta.top1) })}>
+        <span style={{ fontWeight: 600 }}>Invoice No:</span>
+        {`  ${data.invoiceNo}`}
+      </div>
+      <div style={abs({ ...value, left: pt(G.meta.left), top: pt(G.meta.top2) })}>
+        <span style={{ fontWeight: 600 }}>Date:</span>
+        {`  ${formatDate(data.date)}`}
+      </div>
     </>
   );
 }
@@ -96,7 +114,7 @@ function TableHeader({ top, accent }: { top: number; accent: string }) {
       <div style={abs({ ...cell, left: pt(G.cols.item[0] + G.itemPad), top: pt(top) })}>Item</div>
       <div style={abs({ ...cell, ...colBox(G.cols.qty), top: pt(top) })}>Quantity</div>
       <div style={abs({ ...cell, ...colBox(G.cols.price), top: pt(top) })}>Price</div>
-      <div style={abs({ ...cell, ...colBox(G.cols.amount), top: pt(top) })}>Amount</div>
+      <div style={abs({ ...cell, left: pt(G.amountLeft), top: pt(top) })}>Amount</div>
     </>
   );
 }
@@ -111,20 +129,27 @@ function Footer({ data, top, theme }: { data: InvoiceData; top: number; theme: T
     pay.accountName ? `ACCT NAME : ${pay.accountName}` : "",
     pay.bank ? `BANK : ${pay.bank}` : "",
   ];
+  const bankLine: Style = { ...payLine, fontWeight: 700, fontSize: pt(BANK_SIZE), letterSpacing: pt(0.2) };
   const lbl: Style = { fontFamily: MONT, fontWeight: 600, fontSize: pt(9), lineHeight: 1.2 };
-  const val: Style = { ...lbl, textAlign: "right", width: pt(140) };
+  const val: Style = { ...lbl, left: pt(G.totalsLeft) };
   return (
     <>
       <div style={abs({ left: pt(21.1), top: pt(top + 38.5), fontFamily: "var(--font-inv-head), Oswald, sans-serif", fontWeight: 700, fontSize: pt(15.5), lineHeight: 1.2, color: C.red })}>
         {pay.heading}
       </div>
-      {payLines.map((l, i) => (l ? <div key={i} style={abs({ ...payLine, left: pt(21.1), top: pt(top + 59 + i * 13.3) })}>{l}</div> : null))}
+      {payLines.map((l, i) =>
+        l ? (
+          <div key={i} style={abs({ ...(i === 0 ? payLine : bankLine), left: pt(21.1), top: pt(top + 58 + i * 14.6), width: pt(310), overflow: "hidden" })}>
+            {l}
+          </div>
+        ) : null,
+      )}
       <div style={abs({ ...payLine, left: pt(21.1), top: pt(top + 124) })}>{pay.thanks}</div>
 
       <div style={abs({ ...lbl, right: pt(G.pageW - 401.9), top: pt(top + 46) })}>Subtotal:</div>
-      <div style={abs({ ...val, right: pt(50.7), top: pt(top + 46) })}>{formatTotal(t.subtotal, data.currency)}</div>
+      <div style={abs({ ...val, top: pt(top + 46) })}>{formatTotal(t.subtotal, data.currency)}</div>
       <div style={abs({ ...lbl, right: pt(G.pageW - 401.9), top: pt(top + 70.5), color: C.totalGreen })}>Total:</div>
-      <div style={abs({ ...val, right: pt(50.7), top: pt(top + 70.5) })}>{formatTotal(t.total, data.currency)}</div>
+      <div style={abs({ ...val, top: pt(top + 70.5) })}>{formatTotal(t.total, data.currency)}</div>
       <div style={abs({ left: pt(341.1), top: pt(top + 92.3), width: pt(206), height: pt(1.8), background: theme.accent })} />
       <div
         style={abs({
@@ -141,11 +166,9 @@ function Footer({ data, top, theme }: { data: InvoiceData; top: number; theme: T
       <div
         style={abs({
           ...val,
-          width: pt(160),
           fontWeight: 700,
           fontSize: pt(DUE_SIZE),
           color: theme.total,
-          right: pt(G.pageW - 546),
           top: pt(top + 99.5 + (26.2 - DUE_SIZE * 1.2) / 2),
         })}
       >
@@ -409,7 +432,7 @@ export function InvoicePage({ data, page, pageCount }: { data: InvoiceData; page
                 </div>
                 <div style={abs({ ...cell, ...colBox(G.cols.qty), top: pt(textTop) })}>{formatQuantity(row.item.quantity)}</div>
                 <div style={abs({ ...cell, ...colBox(G.cols.price), top: pt(textTop) })}>{priceCellFor(row.item, data.currency)}</div>
-                <div style={abs({ ...cell, ...colBox(G.cols.amount), top: pt(textTop) })}>{formatMoney(itemAmount(row.item), data.currency)}</div>
+                <div style={abs({ ...cell, left: pt(G.amountLeft), top: pt(textTop) })}>{formatTotal(itemAmount(row.item), data.currency)}</div>
               </>
             ) : null}
           </div>

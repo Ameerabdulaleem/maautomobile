@@ -101,17 +101,38 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
 
   const filledItems = (d: InvoiceData) => d.items.filter((it) => it.description.trim() || it.price.trim() || it.amount.trim());
 
+  /**
+   * Pasted text stays in its box, so it can be added to and filled again. A second
+   * fill only adds lines whose item is not on the invoice yet (matched by name),
+   * and never removes or changes rows already there.
+   */
+  function onlyNewRows(existing: InvoiceItem[], rows: InvoiceItem[]): InvoiceItem[] {
+    const key = (it: InvoiceItem) => it.description.trim().toLowerCase().replace(/\s+/g, " ");
+    const have = new Map<string, number>();
+    for (const it of existing) if (key(it)) have.set(key(it), (have.get(key(it)) ?? 0) + 1);
+    const fresh: InvoiceItem[] = [];
+    for (const row of rows) {
+      const k = key(row);
+      const left = have.get(k) ?? 0;
+      if (k && left > 0) have.set(k, left - 1);
+      else fresh.push(row);
+    }
+    return fresh;
+  }
+  const addedText = (added: number, skipped: number) =>
+    added === 0
+      ? "Everything in the box is already on the invoice."
+      : `Added ${added} item${added === 1 ? "" : "s"}.${skipped ? ` ${skipped} already on the invoice ${skipped === 1 ? "was" : "were"} left as ${skipped === 1 ? "it was" : "they were"}.` : ""} Please check them before you download.`;
+
   function addPastedRows(rows: InvoiceItem[], customer?: string) {
     if (!rows.length) {
       setStatus({ tone: "error", text: "I couldn't find any items in that message. Put one item and its price on each line." });
       return;
     }
-    update((d) => {
-      const kept = filledItems(d);
-      return { ...d, to: customer && !d.to.trim() ? customer : d.to, items: [...kept, ...rows] };
-    });
-    setStatus({ tone: "ok", text: `Added ${rows.length} item${rows.length === 1 ? "" : "s"}. Please check them before you download.` });
-    setPaste("");
+    const kept = filledItems(data);
+    const fresh = onlyNewRows(kept, rows);
+    update((d) => ({ ...d, to: customer && !d.to.trim() ? customer : d.to, items: [...filledItems(d), ...onlyNewRows(filledItems(d), rows)] }));
+    setStatus({ tone: "ok", text: addedText(fresh.length, rows.length - fresh.length) });
   }
 
   function fillFromTwoLists() {
@@ -120,7 +141,8 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
       setStatus({ tone: "error", text: "Paste at least one item name or price first." });
       return;
     }
-    update((d) => ({ ...d, items: [...filledItems(d), ...result.items] }));
+    const fresh = onlyNewRows(filledItems(data), result.items);
+    update((d) => ({ ...d, items: [...filledItems(d), ...onlyNewRows(filledItems(d), result.items)] }));
     const notes: string[] = [];
     if (result.prices > 0 && result.names !== result.prices) {
       notes.push(
@@ -128,15 +150,8 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
       );
     }
     if (result.unreadPrices) notes.push(`${result.unreadPrices} price${result.unreadPrices === 1 ? " wasn't" : "s weren't"} a number, so please check them.`);
-    setStatus(
-      notes.length
-        ? { tone: "error", text: `Added ${result.items.length} items. ${notes.join(" ")}` }
-        : { tone: "ok", text: `Added ${result.items.length} items. Please check them before you download.` },
-    );
-    if (!notes.length) {
-      setNameList("");
-      setPriceList("");
-    }
+    const summary = addedText(fresh.length, result.items.length - fresh.length);
+    setStatus(notes.length ? { tone: "error", text: `${summary} ${notes.join(" ")}` } : { tone: "ok", text: summary });
   }
 
   async function readWithAi() {

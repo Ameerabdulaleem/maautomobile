@@ -300,7 +300,9 @@ export function formatPriceCell(raw: string, currencyCode: string): string {
  * the item has a quantity; otherwise the figure appears once, under Amount.
  */
 export function priceCellFor(item: InvoiceItem, currencyCode: string): string {
-  return item.quantity.trim() ? formatPriceCell(item.price, currencyCode) : "";
+  if (!item.quantity.trim()) return "";
+  const value = parseNumber(item.price);
+  return value === null ? item.price.trim() : formatTotal(value, currencyCode);
 }
 
 export function formatQuantity(raw: string): string {
@@ -312,22 +314,30 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 
 /** 1st, 2nd, 3rd, 4th ... 11th, 12th, 13th ... 21st, 22nd, 23rd ... 31st */
 /**
- * Invoice numbers follow the invoice date: MA/00 then the day and month, so
- * 30 December is MA/003012. Later invoices on the same date add a serial:
- * MA/00301201, MA/00301202 and so on.
+ * Invoice numbers follow the invoice date: MA-00 then the day and month, so
+ * 30 December is MA-003012. Later invoices on the same date add a serial:
+ * MA-00301201, MA-00301202 and so on. Older numbers written with a slash count too.
  */
-export const DATE_NUMBER = /^MA\/00(\d{2})(\d{2})(\d{2,3})?$/i;
+export const DATE_NUMBER = /^MA[-/]00(\d{2})(\d{2})(\d{2,3})?$/i;
 
 export function dateInvoiceBase(dateIso: string): string | null {
   const match = /^\d{4}-(\d{2})-(\d{2})$/.exec(dateIso.trim());
-  return match ? `MA/00${match[2]}${match[1]}` : null;
+  return match ? `MA-00${match[2]}${match[1]}` : null;
+}
+
+/** MA/003012 and MA-003012 count as the same number. */
+export function sameInvoiceNo(a: string, b: string): boolean {
+  return normalNo(a) === normalNo(b);
+}
+function normalNo(n: string): string {
+  return n.trim().toUpperCase().replace(/^MA\//, "MA-");
 }
 
 /** The first number for this date that no saved invoice uses yet. */
 export function nextInvoiceNo(dateIso: string, used: Iterable<string>): string {
-  const base = dateInvoiceBase(dateIso) ?? dateInvoiceBase(todayIso()) ?? "MA/000101";
+  const base = dateInvoiceBase(dateIso) ?? dateInvoiceBase(todayIso()) ?? "MA-000101";
   const taken = new Set<string>();
-  for (const n of used) taken.add(n.trim().toUpperCase());
+  for (const n of used) taken.add(normalNo(n));
   if (!taken.has(base)) return base;
   for (let serial = 1; serial < 1000; serial += 1) {
     const candidate = `${base}${String(serial).padStart(2, "0")}`;
@@ -538,10 +548,14 @@ export const G = {
   company: { right: 30.8, top: 55.5, line: 11.55, size: 8.6 },
   rule: { left: 22.4, right: 18, top: 160.8, height: 2 },
   label: { size: 8.6 },
-  to: { left: 49.8, top: 176.5, valueLeft: 70, valueWidth: 300, line: 11 },
+  to: { left: 49.8, top: 176.5, valueLeft: 70, valueWidth: 300, line: 11, nameSize: 12.5, nameLift: 3.2 },
   meta: { left: 409.5, valueLeft: 470, top1: 176.5, top2: 199.3 },
   table: { left: 16.9, width: 549.7, top: 230.9, headerH: 22.8, row: 20, extraLine: 10.5 },
   cols: { item: [16.9, 287.1], qty: [287.1, 371.5], price: [371.5, 472.9], amount: [472.9, 566.6] },
+  /** Amount figures start here, lined up on the left of their column. */
+  amountLeft: 484,
+  /** Subtotal, Total and Amount due figures start just after their labels. */
+  totalsLeft: 412,
   itemPad: 20,
   continuationTop: 36,
   rowsLimitWithFooter: 614,

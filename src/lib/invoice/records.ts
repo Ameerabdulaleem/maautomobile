@@ -1,7 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { del } from "@vercel/blob";
-import { computeTotals, DATE_NUMBER, formatMoney, type InvoiceData, nextInvoiceNo, sanitizeInvoice } from "./model";
+import { computeTotals, DATE_NUMBER, formatMoney, type InvoiceData, nextInvoiceNo, sameInvoiceNo, sanitizeInvoice } from "./model";
 import { readJson, updateJson } from "./store";
 
 /*
@@ -61,7 +61,7 @@ export async function saveInvoice(id: string | null, raw: unknown, username: str
   const recordId = id && validId(id) ? id : randomUUID();
   if (isNew && DATE_NUMBER.test(data.invoiceNo)) {
     const used = await usedInvoiceNumbers();
-    if (used.some((n) => n.trim().toUpperCase() === data.invoiceNo.trim().toUpperCase())) {
+    if (used.some((n) => sameInvoiceNo(n, data.invoiceNo))) {
       data.invoiceNo = nextInvoiceNo(data.date, used);
     }
   }
