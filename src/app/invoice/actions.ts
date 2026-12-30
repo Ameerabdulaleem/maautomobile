@@ -94,13 +94,13 @@ export async function saveDefaultsAction(defaults: unknown): Promise<FormState> 
   return { ok: "Saved. New invoices will start with these details." };
 }
 
-export async function saveInvoiceAction(id: string | null, invoice: unknown): Promise<{ id?: string; error?: string }> {
+export async function saveInvoiceAction(id: string | null, invoice: unknown): Promise<{ id?: string; invoiceNo?: string; error?: string }> {
   const me = await currentUser();
   if (!me) return { error: "Please sign in again." };
   try {
     const saved = await saveInvoice(id && validId(id) ? id : null, invoice, me.username);
     revalidatePath("/invoice/history");
-    return { id: saved };
+    return { id: saved.id, invoiceNo: saved.invoiceNo };
   } catch {
     return { error: "The invoice could not be saved. Please try again." };
   }

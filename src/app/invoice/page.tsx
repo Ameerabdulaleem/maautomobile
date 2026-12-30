@@ -1,7 +1,7 @@
 import { requireUser } from "@/lib/invoice/auth";
-import { emptyItem, type InvoiceData, todayIso } from "@/lib/invoice/model";
-import { loadInvoice, validId } from "@/lib/invoice/records";
-import { formatInvoiceNo, loadSettings } from "@/lib/invoice/settings";
+import { emptyItem, type InvoiceData, nextInvoiceNo, todayIso } from "@/lib/invoice/model";
+import { loadInvoice, usedInvoiceNumbers, validId } from "@/lib/invoice/records";
+import { loadSettings } from "@/lib/invoice/settings";
 import { AdminNav } from "@/components/invoice/AdminNav";
 import { InvoiceEditor } from "@/components/invoice/InvoiceEditor";
 
@@ -9,7 +9,10 @@ export default async function InvoiceDeskPage({ searchParams }: { searchParams: 
   const user = await requireUser();
   const params = await searchParams;
   const settings = await loadSettings();
-  const nextNumber = formatInvoiceNo(settings.prefix, settings.lastNumber + 1);
+  const editingId = validId(params.id) ? params.id : null;
+  // Numbers other saved invoices already use, so a new invoice gets the next free one for its date.
+  const usedNumbers = await usedInvoiceNumbers(editingId);
+  const nextNumber = nextInvoiceNo(todayIso(), usedNumbers);
   const d = settings.defaults;
 
   let recordId: string | null = null;
@@ -58,7 +61,7 @@ export default async function InvoiceDeskPage({ searchParams }: { searchParams: 
         defaults={d}
         isAdmin={user.role === "admin"}
         aiEnabled={Boolean(process.env.ANTHROPIC_API_KEY)}
-        nextNumber={nextNumber}
+        usedNumbers={usedNumbers}
       />
     </>
   );

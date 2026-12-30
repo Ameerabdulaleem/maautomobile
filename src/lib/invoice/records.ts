@@ -1,7 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { del } from "@vercel/blob";
-import { computeTotals, formatMoney, type InvoiceData, sanitizeInvoice } from "./model";
+import { computeTotals, DATE_NUMBER, formatMoney, type InvoiceData, nextInvoiceNo, sanitizeInvoice } from "./model";
 import { readJson, updateJson } from "./store";
 
 /*
@@ -44,10 +44,27 @@ export async function loadInvoice(id: string): Promise<InvoiceData | null> {
   return value?.data ? sanitizeInvoice(value.data) : null;
 }
 
-/** Creates a new record (no id) or updates an existing one. Returns the id. */
-export async function saveInvoice(id: string | null, raw: unknown, username: string): Promise<string> {
+/** Invoice numbers already used by saved invoices, other than the one given. */
+export async function usedInvoiceNumbers(exceptId: string | null = null): Promise<string[]> {
+  const { value } = await readJson<IndexFile>(INDEX);
+  return (value?.invoices ?? []).filter((s) => s.id !== exceptId).map((s) => s.invoiceNo);
+}
+
+/**
+ * Creates a new record (no id) or updates an existing one. A new invoice whose
+ * date based number another saved invoice already has gets the next free one.
+ * Returns the id and the number it was saved under.
+ */
+export async function saveInvoice(id: string | null, raw: unknown, username: string): Promise<{ id: string; invoiceNo: string }> {
   const data = sanitizeInvoice(raw);
+  const isNew = !(id && validId(id));
   const recordId = id && validId(id) ? id : randomUUID();
+  if (isNew && DATE_NUMBER.test(data.invoiceNo)) {
+    const used = await usedInvoiceNumbers();
+    if (used.some((n) => n.trim().toUpperCase() === data.invoiceNo.trim().toUpperCase())) {
+      data.invoiceNo = nextInvoiceNo(data.date, used);
+    }
+  }
   const now = Date.now();
   const totals = computeTotals(data);
   let createdAt = now;
@@ -87,7 +104,7 @@ export async function saveInvoice(id: string | null, raw: unknown, username: str
     });
     return { invoices: list.slice(-5000) };
   });
-  return recordId;
+  return { id: recordId, invoiceNo: data.invoiceNo };
 }
 
 export async function deleteInvoice(id: string): Promise<void> {

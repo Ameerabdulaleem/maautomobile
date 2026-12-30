@@ -308,9 +308,47 @@ export function formatQuantity(raw: string): string {
 }
 
 /** "2026-12-21" becomes "21/12/2026". Any other text is shown as typed. */
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** 1st, 2nd, 3rd, 4th ... 11th, 12th, 13th ... 21st, 22nd, 23rd ... 31st */
+/**
+ * Invoice numbers follow the invoice date: MA/00 then the day and month, so
+ * 30 December is MA/003012. Later invoices on the same date add a serial:
+ * MA/00301201, MA/00301202 and so on.
+ */
+export const DATE_NUMBER = /^MA\/00(\d{2})(\d{2})(\d{2,3})?$/i;
+
+export function dateInvoiceBase(dateIso: string): string | null {
+  const match = /^\d{4}-(\d{2})-(\d{2})$/.exec(dateIso.trim());
+  return match ? `MA/00${match[2]}${match[1]}` : null;
+}
+
+/** The first number for this date that no saved invoice uses yet. */
+export function nextInvoiceNo(dateIso: string, used: Iterable<string>): string {
+  const base = dateInvoiceBase(dateIso) ?? dateInvoiceBase(todayIso()) ?? "MA/000101";
+  const taken = new Set<string>();
+  for (const n of used) taken.add(n.trim().toUpperCase());
+  if (!taken.has(base)) return base;
+  for (let serial = 1; serial < 1000; serial += 1) {
+    const candidate = `${base}${String(serial).padStart(2, "0")}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `${base}${Date.now().toString().slice(-4)}`;
+}
+
+export function ordinal(day: number): string {
+  const tens = day % 100;
+  if (tens >= 11 && tens <= 13) return `${day}th`;
+  return `${day}${({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[day % 10] ?? "th"}`;
+}
+
+/** Writes a picked date the way people say it, for example "30th December 2026". */
 export function formatDate(raw: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
-  return match ? `${match[3]}/${match[2]}/${match[1]}` : raw.trim();
+  if (!match) return raw.trim();
+  const month = MONTHS[Number(match[2]) - 1];
+  const day = Number(match[3]);
+  return month && day >= 1 && day <= 31 ? `${ordinal(day)} ${month} ${match[1]}` : raw.trim();
 }
 
 export function todayIso(): string {
@@ -721,7 +759,7 @@ export function pairNameAndPriceLists(namesText: string, pricesText: string): Pa
 
 /** Pages for an invoice, using its style and look. */
 export function planFor(d: InvoiceData): PagePlan[] {
-  return planPages(d.items, d.style, letterheadItemsTop(d.heading, d.body), lookOf(d));
+  return planPages(d.items, d.style, letterheadItemsTop(d.heading, d.body), autoLook(d));
 }
 
 /** The brand colours each style uses when no colour is chosen. */
@@ -737,7 +775,7 @@ export type Theme = ListLook & { text: string; accent: string; total: string };
 export function themeOf(d: InvoiceData): Theme {
   const def = defaultColors(d.style);
   return {
-    ...lookOf(d),
+    ...autoLook(d),
     text: colorOr(d.textColor, def.text),
     accent: colorOr(d.accentColor, def.accent),
     total: colorOr(d.totalColor, def.total),
@@ -747,5 +785,35 @@ export function themeOf(d: InvoiceData): Theme {
 /** Font weight for an item line: the style's normal weight, or bold when asked. */
 export function itemWeight(item: InvoiceItem, style: InvoiceStyle, boldAll: boolean): number {
   if (boldAll || item.bold) return 700;
-  return style === "letterhead" ? 600 : 400;
+  // Standard and letterhead lines are a little bold so they read clearly.
+  return style === "simple" ? 400 : 600;
+}
+
+/** Largest text the standard invoice grows to when the list is short. */
+const STANDARD_CAP_SCALE = 1.45;
+
+/**
+ * The look actually used. On the standard invoice a short list gets larger
+ * text, using the room the empty lines used to take, as long as everything
+ * still fits on one page. Long lists keep the normal size and flow on to more
+ * pages. The chosen text size and spacing still apply on top.
+ */
+export function autoLook(d: InvoiceData): ListLook {
+  const look = lookOf(d);
+  if (d.style !== "standard") return look;
+  const items = d.items;
+  const fitsOnePage = (scale: number) => {
+    const trial = { ...look, scale };
+    let need = 0;
+    for (const item of items) need += rowHeight(item, "standard", trial);
+    need += EXTRA_EMPTY_ROWS * rowHeight(null, "standard", trial);
+    return G.table.top + G.table.headerH + need <= G.rowsLimitWithFooter + 0.01;
+  };
+  // Grow by up to 35% on top of the chosen size, never past the widest the columns allow.
+  const cap = Math.max(look.scale, STANDARD_CAP_SCALE);
+  for (let f = 1.35; f > 1.001; f -= 0.05) {
+    const scale = Math.round(Math.min(look.scale * f, cap) * 100) / 100;
+    if (scale > look.scale && fitsOnePage(scale)) return { ...look, scale };
+  }
+  return look;
 }

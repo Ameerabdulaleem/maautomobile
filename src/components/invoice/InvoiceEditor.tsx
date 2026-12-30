@@ -13,6 +13,7 @@ import {
   type InvoiceItem,
   itemAmount,
   newItemId,
+  nextInvoiceNo,
   pairNameAndPriceLists,
   parsePastedItems,
   defaultColors,
@@ -34,14 +35,17 @@ type Props = {
   defaults: InvoiceDefaults;
   isAdmin: boolean;
   aiEnabled: boolean;
-  nextNumber: string;
+  usedNumbers: string[];
 };
 
 type Format = "pdf" | "png" | "jpeg";
 
-export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin, aiEnabled, nextNumber }: Props) {
+export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin, aiEnabled, usedNumbers }: Props) {
   const [data, setData] = useState<InvoiceData>(initial);
   const [recordId, setRecordId] = useState<string | null>(initialId);
+  // A new invoice takes its number from its date and follows the date until a number is typed by hand.
+  const nextNumber = useMemo(() => nextInvoiceNo(data.date, usedNumbers), [data.date, usedNumbers]);
+  const [autoNumber, setAutoNumber] = useState(!initialId && initial.invoiceNo === nextInvoiceNo(initial.date, usedNumbers));
   const [dirty, setDirty] = useState(false);
   const [status, setStatus] = useState<{ tone: "ok" | "error" | "info"; text: string } | null>(null);
   const [busy, setBusy] = useState<Format | "save" | "ai" | null>(null);
@@ -68,6 +72,9 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
     setDirty(true);
   }
   const set = <K extends keyof InvoiceData>(key: K, value: InvoiceData[K]) => update((d) => ({ ...d, [key]: value }));
+  /** Changing the date of a new invoice moves its number to match, unless a number was typed by hand. */
+  const setDate = (value: string) =>
+    update((d) => ({ ...d, date: value, invoiceNo: autoNumber && !recordId ? nextInvoiceNo(value, usedNumbers) : d.invoiceNo }));
   const setBusiness = (key: keyof InvoiceData["business"], value: string) =>
     update((d) => ({ ...d, business: { ...d.business, [key]: value } }));
   const setPayment = (key: keyof InvoiceData["payment"], value: string) =>
@@ -159,30 +166,33 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
     return { ...data, items };
   }
 
-  async function save(quiet = false): Promise<boolean> {
+  /** Saves the invoice. Returns the number it was saved under, or null if saving failed. */
+  async function save(quiet = false): Promise<string | null> {
     setBusy((b) => b ?? "save");
     const result = await saveInvoiceAction(recordId, cleaned());
     setBusy((b) => (b === "save" ? null : b));
     if (result.error || !result.id) {
       setStatus({ tone: "error", text: result.error ?? "The invoice could not be saved." });
-      return false;
+      return null;
     }
+    const savedNo = result.invoiceNo ?? data.invoiceNo;
+    if (savedNo !== data.invoiceNo) setData((d) => ({ ...d, invoiceNo: savedNo }));
     setRecordId(result.id);
     setDirty(false);
     window.history.replaceState(null, "", `/invoice?id=${result.id}`);
     if (!quiet) setStatus({ tone: "ok", text: "Saved. You'll find it under Saved invoices." });
-    return true;
+    return savedNo;
   }
 
   async function download(format: Format) {
     setBusy(format);
     setStatus({ tone: "info", text: format === "pdf" ? "Making the PDF…" : "Making a sharp image…" });
     try {
-      await save(true);
+      const savedNo = await save(true);
       const res = await fetch("/invoice/export", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ format, invoice: cleaned() }),
+        body: JSON.stringify({ format, invoice: { ...cleaned(), invoiceNo: savedNo ?? data.invoiceNo } }),
       });
       if (res.status === 401) {
         router.push("/invoice/login");
@@ -196,7 +206,7 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = pdfFileName(data.invoiceNo).replace(/\.pdf$/, format === "pdf" ? ".pdf" : format === "png" ? ".png" : ".jpg");
+      a.download = pdfFileName(savedNo ?? data.invoiceNo).replace(/\.pdf$/, format === "pdf" ? ".pdf" : format === "png" ? ".png" : ".jpg");
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -295,9 +305,25 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
             <label htmlFor="no" className={labelCls}>
               Invoice No
             </label>
-            <input id="no" value={data.invoiceNo} onChange={(e) => set("invoiceNo", e.target.value)} className={inputCls} />
-            {!recordId && data.invoiceNo !== nextNumber ? (
-              <button type="button" className="mt-1 text-xs text-brand-700 hover:underline" onClick={() => set("invoiceNo", nextNumber)}>
+            <input
+              id="no"
+              value={data.invoiceNo}
+              onChange={(e) => {
+                setAutoNumber(false);
+                set("invoiceNo", e.target.value);
+              }}
+              className={inputCls}
+            />
+            {!recordId && autoNumber ? <p className="mt-1 text-xs text-ink/50">Set from the date. Type here to use your own.</p> : null}
+            {!recordId && !autoNumber ? (
+              <button
+                type="button"
+                className="mt-1 text-xs text-brand-700 hover:underline"
+                onClick={() => {
+                  setAutoNumber(true);
+                  set("invoiceNo", nextNumber);
+                }}
+              >
                 Use next number ({nextNumber})
               </button>
             ) : null}
@@ -307,8 +333,8 @@ export function InvoiceEditor({ initial, recordId: initialId, defaults, isAdmin,
               Date
             </label>
             <div className="flex gap-2">
-              <input id="date" type="date" value={/^\d{4}-\d{2}-\d{2}$/.test(data.date) ? data.date : ""} onChange={(e) => set("date", e.target.value)} className={inputCls} />
-              <button type="button" className={`${btnGhost} px-3`} onClick={() => set("date", todayIso())}>
+              <input id="date" type="date" value={/^\d{4}-\d{2}-\d{2}$/.test(data.date) ? data.date : ""} onChange={(e) => setDate(e.target.value)} className={inputCls} />
+              <button type="button" className={`${btnGhost} px-3`} onClick={() => setDate(todayIso())}>
                 Today
               </button>
             </div>
